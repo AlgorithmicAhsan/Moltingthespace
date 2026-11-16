@@ -37,7 +37,7 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 ## Wed 11-18 — Full loop
 - [x] **A:** LLM planner picks the next goal from fresh game state (not stale plans) — `mas/llm_planner.py`
 - [x] **A:** Budget limits enforced (300 requests / 250k tokens / 2 requests per minute) via `scripts/budget.py`
-- [ ] **A:** Live Groq run of the LLM planner against the stub worker (dev budget DB)
+- [x] **A:** Live Groq run of the LLM planner against the stub worker — 2 decisions, 1,132 tokens; chose copper_requisition (1,800 cr) over the rule plan's first_cargo (1,000 cr)
 - [x] **A:** Restart recovery: rerun unfinished tasks, never repeat completed ones
 - [x] **A:** Missing worker / timeout handling (retry with backoff → abandon → pause pilot)
 - [ ] **B:** Trading worker: find a market, sell ore, confirm the sale in game state

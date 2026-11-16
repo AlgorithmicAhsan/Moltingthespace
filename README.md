@@ -21,7 +21,7 @@ The day-by-day task list is in [TODO.md](TODO.md) — tick items there when you 
 | Coordinator loop + rule planner — `mas/coordinator.py`, `mas/planner.py` | ✅ tested against the stub worker: full plan, crash/restart, missing worker |
 | Test stub worker — `mas/stub_worker.py` (no game calls; reference for idempotency) | ✅ |
 | Real mining / trading workers (B) | ⬜ |
-| LLM planner (A) — `mas/llm_planner.py` | ✅ tested offline with a fake LLM (`python -m tests.test_llm_planner`); live Groq run pending |
+| LLM planner (A) — `mas/llm_planner.py` | ✅ offline tests + live Groq run vs stub (~570 tokens per decision) |
 | Mining / trading workers | ⬜ not started |
 | Scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` | ⬜ register only once the full loop works |
 
@@ -48,11 +48,12 @@ Replace `<your-practice-name>` completely, **including the `< >`** (CMD treats `
 The password is stored in Windows Credential Manager; our code reads it from there. Never put it in a file.
 
 ### Groq key (LLM)
-Set it in your terminal only, never in a file that gets committed:
-```cmd
-set /p GROQ_API_KEY=Enter key:
-python -m examples.groq_plan
+Set it with **hidden input** (PowerShell), saved for your Windows user so every terminal has it:
+```powershell
+$k = Read-Host "Groq key" -AsSecureString; [Environment]::SetEnvironmentVariable('GROQ_API_KEY', [Net.NetworkCredential]::new('', $k).Password, 'User')
 ```
+Open a new terminal, then `python -m examples.groq_plan`.
+⚠️ `set /p GROQ_API_KEY=...` **echoes the key on screen** — never copy/paste that terminal output anywhere (chat, report, screenshots). If a key is ever exposed, revoke it at console.groq.com/keys.
 
 ---
 
