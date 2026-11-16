@@ -13,6 +13,9 @@ Rules both sides follow:
   1. Workers never report success the game did not confirm. `confirmations` must quote the game.
   2. `idempotency_key` is unique per intended game effect. A worker that receives a key it has
      already completed returns the stored result and does NOTHING in the game (no double sale).
+     If the key is still RUNNING (re-sent after a coordinator restart), wait for that run and
+     return its result — never start a second run. See mas/stub_worker.py for a reference.
+     A result always echoes the request's task_id and idempotency_key.
   3. Workers stay inside `constraints`; if a step would break one, stop and return status="rejected".
   4. Every result carries a fresh `state_after`, so the coordinator never plans from stale data.
 """
@@ -42,7 +45,8 @@ class TaskKind(str, Enum):
 
     # --- mining worker ---
     ACCEPT_MISSION = 'accept_mission'
-    """params: {"template_id": "iron_supply_run"}  (must be docked at the issuing station)"""
+    """params: {"template_id": "iron_supply_run", "station_id": "grand_exchange_station"}
+    Worker travels/docks at station_id if needed, then accepts. data -> {"mission_id", "template_id"}"""
 
     MINE = 'mine'
     """Go to a POI and mine until a target is met or a limit is hit, then stop.
@@ -54,7 +58,8 @@ class TaskKind(str, Enum):
 
     COMPLETE_MISSION = 'complete_mission'
     """params: {"mission_id": "<id from accept result>", "station_id": "grand_exchange_station"}
-    Worker travels/docks at station_id if needed, then turns the mission in."""
+    Worker travels/docks at station_id if needed, then turns the mission in.
+    data -> {"mission_id", "template_id", "reward_credits"}"""
 
     # --- trading worker ---
     SCAN_MARKET = 'scan_market'

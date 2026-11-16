@@ -17,7 +17,11 @@ The day-by-day task list is in [TODO.md](TODO.md) — tick items there when you 
 | First real game actions over MCP (accept mission, undock, travel, mine) | ✅ confirmed by the game |
 | A ↔ B contract — `mas/contracts.py` | ✅ |
 | Coordinator memory (SQLite) — `mas/store.py` | ✅ tested offline (`python -m tests.test_store`) |
-| Coordinator loop, A2A task handoff, LLM planner | ⬜ next |
+| A2A transport — `mas/a2a_transport.py` (worker server helper + client) | ✅ |
+| Coordinator loop + rule planner — `mas/coordinator.py`, `mas/planner.py` | ✅ tested against the stub worker: full plan, crash/restart, missing worker |
+| Test stub worker — `mas/stub_worker.py` (no game calls; reference for idempotency) | ✅ |
+| Real mining / trading workers (B) | ⬜ |
+| LLM planner (A) | ⬜ next |
 | Mining / trading workers | ⬜ not started |
 | Scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` | ⬜ register only once the full loop works |
 
@@ -55,10 +59,33 @@ python -m examples.groq_plan
 ## Running what exists so far
 
 ```cmd
-:: Read-only look at your pilot's situation (no state changes).
-:: Saves raw replies to logs\explore\
+:: Read-only look at your pilot's situation (no state changes). Saves raw replies to logs\explore\
 python -m mas.explore --pilot <your-practice-name>
+
+:: Coordinator + TEST STUB worker (two terminals). The stub makes NO game calls.
+python -m mas.stub_worker --role mining --port 9101
+python -m mas.coordinator --pilot test-pilot --mining-url http://127.0.0.1:9101
+
+:: Offline tests
+python -m tests.test_store
 ```
+
+**Try the failure cases:**
+- Start the stub with `--delay 6`, press Ctrl+C on the coordinator mid-task, start it again → it resumes the unfinished task with the same key and the worker does **not** run it twice.
+- Run the coordinator with no worker started → 3 attempts per task with backoff, task abandoned, pilot paused after 3 failures.
+
+## For B: building a real worker
+Use the same helper the stub uses — you only write `handle(req) -> TaskResult`:
+```python
+from mas.a2a_transport import run_worker
+from mas.contracts import TaskRequest, TaskResult
+
+async def handle(req: TaskRequest) -> TaskResult:
+    ...   # MCP calls via mas.mcp_client, then return a TaskResult
+
+run_worker('mining', 9101, handle, description='Mining worker', skills=[('mine', 'Mine ore at a POI')])
+```
+Copy the idempotency part of `mas/stub_worker.py` (`IdempotencyLog` + the in-flight check in `handle`).
 
 ---
 
@@ -146,7 +173,7 @@ coordinator ──A2A message: TaskRequest JSON──▶ worker
 | `kind` | Worker | `params` |
 |---|---|---|
 | `observe` | any | – (read-only snapshot) |
-| `accept_mission` | mining | `template_id` |
+| `accept_mission` | mining | `template_id`, `station_id` |
 | `mine` | mining | `poi_id`, `system_id`?, `ore_item_id`, `target_quantity` |
 | `complete_mission` | mining | `mission_id`, `station_id` |
 | `scan_market` | trading | `station_id`, `item_ids` |

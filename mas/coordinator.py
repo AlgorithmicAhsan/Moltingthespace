@@ -1,0 +1,186 @@
+"""Coordinator agent: decides what each pilot does next and delegates it to workers over A2A.
+
+Loop (per pilot, round-robin):
+  1. Make sure we have FRESH state: if the newest observation is missing or older than
+     --stale-after seconds, the next task is an `observe` instead of a plan from stale data.
+  2. Ask the planner for the next task (+ rationale). Store the decision.
+  3. Save the task (pending) -> mark sent -> send over A2A -> wait -> store the result + new state.
+  4. Repeat until the planner has nothing left, a pilot fails too often, or --max-tasks is reached.
+
+Failure handling:
+  - Worker unreachable / timed out: wait and retry the SAME task (same idempotency_key), up to
+    --max-attempts, then abandon the task and pause that pilot.
+  - Results with status failed/rejected count as failures; 3 in a row pauses the pilot.
+  - On startup, unfinished tasks from a previous run are resumed first (see mas/store.py).
+
+    python -m mas.coordinator --pilot <name> --mining-url http://127.0.0.1:9101
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+
+from mas.a2a_transport import WorkerClient, WorkerUnavailable
+from mas.contracts import TaskRequest, TaskResult, TaskStatus, WORKER_FOR_KIND
+from mas.planner import RulePlanner, observe_task
+from mas.store import FINAL_STATUSES, Store
+from scripts.evidence import record
+
+AGENT = 'coordinator'
+MAX_CONSECUTIVE_FAILURES = 3
+
+
+class Coordinator:
+    def __init__(self, store: Store, planner, workers: dict[str, WorkerClient], pilots: list[str],
+                 max_tasks: int = 20, stale_after: float = 300, max_attempts: int = 3, retry_wait: float = 5):
+        self.store, self.planner, self.workers, self.pilots = store, planner, workers, pilots
+        self.max_tasks, self.stale_after = max_tasks, stale_after
+        self.max_attempts, self.retry_wait = max_attempts, retry_wait
+        self.dispatched = 0
+
+    # ----------------------------------------------------------------- routing
+    def assignee_for(self, req: TaskRequest) -> str:
+        role = WORKER_FOR_KIND[req.kind]
+        if role == 'any':
+            role = 'mining' if 'mining' in self.workers else next(iter(self.workers))
+        if role not in self.workers:
+            raise RuntimeError(f'No {role} worker configured for task kind {req.kind.value}')
+        return role
+
+    # --------------------------------------------------------------- dispatch
+    async def dispatch(self, req: TaskRequest, assignee: str | None = None) -> TaskResult | None:
+        """Store, send and wait for one task. Returns the result, or None if the worker never answered."""
+        assignee = assignee or self.assignee_for(req)
+        req, created = self.store.create_task(req, assignee)
+        if not created:
+            row = self.store.get_task(req.task_id)
+            if row['status'] in FINAL_STATUSES:
+                record('coordinator.skip_duplicate', agent=AGENT, task_id=req.task_id,
+                       data={'idempotency_key': req.idempotency_key, 'status': row['status']})
+                return TaskResult.from_text(row['result_json']) if row['result_json'] else None
+
+        while True:
+            self.store.mark_sent(req.task_id)
+            attempts = self.store.get_task(req.task_id)['attempts']
+            record('a2a.task_sent', agent=AGENT, task_id=req.task_id,
+                   data={'to': assignee, 'kind': req.kind.value, 'pilot': req.pilot, 'params': req.params,
+                         'attempt': attempts, 'rationale': req.rationale})
+            print(f'  -> {assignee:<7} {req.kind.value:<16} {req.task_id}  (attempt {attempts})')
+            try:
+                result, a2a_id = await self.workers[assignee].send(req)
+            except WorkerUnavailable as e:
+                record('a2a.worker_unavailable', agent=AGENT, task_id=req.task_id,
+                       data={'worker': assignee, 'attempt': attempts, 'error': str(e)[:300]})
+                print(f'  !! {e}')
+                if attempts >= self.max_attempts:
+                    self.store.give_up(req.task_id, 'worker_unavailable',
+                                       f'{assignee} unreachable after {attempts} attempts')
+                    record('coordinator.task_abandoned', agent=AGENT, task_id=req.task_id,
+                           data={'worker': assignee, 'attempts': attempts})
+                    return None
+                await asyncio.sleep(self.retry_wait * attempts)   # back off a little more each time
+                continue
+
+            if result.idempotency_key != req.idempotency_key:
+                # Not an answer to what we asked: never store it as this task's outcome.
+                record('a2a.protocol_error', agent=AGENT, task_id=req.task_id,
+                       data={'expected_key': req.idempotency_key, 'got_key': result.idempotency_key})
+                self.store.give_up(req.task_id, 'protocol_error', 'worker answered with a different idempotency_key')
+                return None
+            result.task_id = req.task_id   # a duplicate reply may carry an older run's task_id
+            self.store.set_a2a_task_id(req.task_id, a2a_id)
+            self.store.record_result(result)
+            record('a2a.result_received', agent=AGENT, task_id=req.task_id,
+                   data={'from': result.worker, 'a2a_task_id': a2a_id, 'status': result.status.value,
+                         'summary': result.summary, 'error': result.error.model_dump() if result.error else None})
+            print(f'  <- {result.status.value:<9} {result.summary}')
+            return result
+
+    # ---------------------------------------------------------------- recovery
+    async def recover(self) -> None:
+        todo = self.store.unfinished_tasks()
+        if not todo:
+            return
+        record('coordinator.recovery', agent=AGENT, data={'unfinished': [t['request'].task_id for t in todo]})
+        print(f'Recovering {len(todo)} unfinished task(s) from the previous run')
+        for t in todo:
+            if t['attempts'] >= self.max_attempts:
+                self.store.give_up(t['request'].task_id, 'max_attempts', 'gave up during recovery')
+                continue
+            await self.dispatch(t['request'], t['assignee'])
+
+    # -------------------------------------------------------------- planning
+    def next_task(self, pilot: str) -> TaskRequest | None:
+        age = self.store.state_age_seconds(pilot)
+        if age is None or age > self.stale_after:
+            why = ('No observation of this pilot yet.' if age is None
+                   else f'Latest observation is {age:.0f}s old (> {self.stale_after:.0f}s); refreshing before planning.')
+            self.store.record_decision('rule', why, inputs={'state_age_s': age})
+            return observe_task(pilot, why)
+
+        state = self.store.latest_state(pilot)
+        decision = self.planner.decide(pilot, state, self.store)
+        self.store.record_decision(decision.planner, decision.rationale,
+                                   task_id=decision.task.task_id if decision.task else None, inputs=decision.inputs)
+        record('coordinator.decision', agent=AGENT, task_id=decision.task.task_id if decision.task else None,
+               data={'pilot': pilot, 'planner': decision.planner, 'rationale': decision.rationale,
+                     'kind': decision.task.kind.value if decision.task else None})
+        print(f'[{pilot}] {decision.planner}: {decision.rationale}')
+        return decision.task
+
+    # -------------------------------------------------------------------- run
+    async def run(self) -> None:
+        record('coordinator.start', agent=AGENT, data={'pilots': self.pilots, 'workers': list(self.workers),
+                                                       'planner': self.planner.name, 'max_tasks': self.max_tasks})
+        await self.recover()
+        failures = {p: 0 for p in self.pilots}
+        active = list(self.pilots)
+        while active and self.dispatched < self.max_tasks:
+            for pilot in list(active):
+                task = self.next_task(pilot)
+                if task is None:
+                    active.remove(pilot)
+                    continue
+                result = await self.dispatch(task)
+                self.dispatched += 1
+                ok = result is not None and result.status in (TaskStatus.COMPLETED, TaskStatus.PARTIAL,
+                                                              TaskStatus.DUPLICATE)
+                failures[pilot] = 0 if ok else failures[pilot] + 1
+                if failures[pilot] >= MAX_CONSECUTIVE_FAILURES:
+                    record('coordinator.pilot_paused', agent=AGENT,
+                           data={'pilot': pilot, 'consecutive_failures': failures[pilot]})
+                    print(f'[{pilot}] paused after {failures[pilot]} consecutive failures')
+                    active.remove(pilot)
+                if self.dispatched >= self.max_tasks:
+                    break
+        record('coordinator.stop', agent=AGENT, data={'dispatched': self.dispatched, 'still_active': active})
+        print(f'Coordinator stopped after {self.dispatched} task(s).')
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--pilot', action='append', required=True, help='repeat for each pilot')
+    ap.add_argument('--mining-url', default='http://127.0.0.1:9101')
+    ap.add_argument('--trading-url', default=None)
+    ap.add_argument('--db', default='logs/coordinator.sqlite3')
+    ap.add_argument('--max-tasks', type=int, default=20)
+    ap.add_argument('--stale-after', type=float, default=300)
+    ap.add_argument('--max-attempts', type=int, default=3)
+    ap.add_argument('--retry-wait', type=float, default=5)
+    a = ap.parse_args()
+
+    workers = {'mining': WorkerClient(a.mining_url, 'mining')}
+    if a.trading_url:
+        workers['trading'] = WorkerClient(a.trading_url, 'trading')
+    store = Store(a.db)
+    try:
+        asyncio.run(Coordinator(store, RulePlanner(), workers, a.pilot, a.max_tasks, a.stale_after,
+                                a.max_attempts, a.retry_wait).run())
+    finally:
+        store.close()
+
+
+if __name__ == '__main__':
+    main()

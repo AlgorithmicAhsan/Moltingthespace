@@ -126,6 +126,10 @@ class Store:
             (_now(), a2a_task_id, task_id))
         self.db.commit()
 
+    def set_a2a_task_id(self, task_id: str, a2a_task_id: str) -> None:
+        self.db.execute('UPDATE tasks SET a2a_task_id=? WHERE task_id=?', (a2a_task_id, task_id))
+        self.db.commit()
+
     def record_result(self, result: TaskResult) -> None:
         """Store the worker's result, the fresh pilot state, and any mission changes — in one transaction."""
         with self.db:
@@ -208,6 +212,10 @@ class Store:
 
     def completed_templates(self, pilot: str) -> set[str]:
         return {m['template_id'] for m in self.missions(pilot, 'completed') if m['template_id']}
+
+    def times_completed(self, pilot: str, template_id: str) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM missions WHERE pilot=? AND template_id=? AND status='completed'",
+                               (pilot, template_id)).fetchone()[0]
 
     # --------------------------------------------------------------- decisions
     def record_decision(self, planner: str, rationale: str, task_id: str | None = None,

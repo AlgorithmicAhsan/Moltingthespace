@@ -25,8 +25,11 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [ ] **B:** Worker idempotency store: completed `idempotency_key` → stored TaskResult
 
 ## Tue 11-17 — First real handoff
-- [ ] **A:** Coordinator service sends a real task over A2A and saves it to SQLite
-- [ ] **A:** Task status changes (assigned → running → done/failed) are persisted
+- [x] **A:** Coordinator service sends a real task over A2A and saves it to SQLite
+- [x] **A:** Task status changes (pending → sent → completed/failed/…) are persisted
+- [x] **A:** Shared A2A transport `mas/a2a_transport.py` + test stub worker `mas/stub_worker.py`
+- [x] **A:** Rule planner (mission plan; also the deterministic baseline) `mas/planner.py`
+- [x] **A:** Tested vs stub: full plan, coordinator crash → restart (no double execution), missing worker
 - [ ] **B:** MCP client: login, session refresh, `get_status`/location query
 - [ ] **B:** Validate parameters against the tool schemas before each call
 - [ ] **B:** Mining worker: travel to a belt, mine, report what the game confirmed
@@ -34,8 +37,8 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 ## Wed 11-18 — Full loop
 - [ ] **A:** LLM planner picks the next goal from fresh game state (not stale plans)
 - [ ] **A:** Budget limits enforced (300 requests / 250k tokens / 2 requests per minute) via `scripts/budget.py`
-- [ ] **A:** Restart recovery: rerun unfinished tasks, never repeat completed ones
-- [ ] **A:** Missing worker / timeout handling and task reassignment
+- [x] **A:** Restart recovery: rerun unfinished tasks, never repeat completed ones
+- [x] **A:** Missing worker / timeout handling (retry with backoff → abandon → pause pilot)
 - [ ] **B:** Trading worker: find a market, sell ore, confirm the sale in game state
 - [ ] **B:** Duplicate-sale guard using `idempotency_key`
 - [ ] **B:** Safety checks: fuel, cargo, hull; no combat
