@@ -213,6 +213,15 @@ class Store:
     def completed_templates(self, pilot: str) -> set[str]:
         return {m['template_id'] for m in self.missions(pilot, 'completed') if m['template_id']}
 
+    def count_keys(self, prefix: str) -> int:
+        """How many tasks have an idempotency_key starting with prefix (e.g. mine tasks for one mission)."""
+        return self.db.execute('SELECT COUNT(*) FROM tasks WHERE idempotency_key LIKE ?',
+                               (prefix.replace('%', r'\%') + '%',)).fetchone()[0]
+
+    def last_task(self, pilot: str) -> dict | None:
+        r = self.db.execute('SELECT * FROM tasks WHERE pilot=? ORDER BY created_at DESC LIMIT 1', (pilot,)).fetchone()
+        return dict(r) if r else None
+
     def times_completed(self, pilot: str, template_id: str) -> int:
         return self.db.execute("SELECT COUNT(*) FROM missions WHERE pilot=? AND template_id=? AND status='completed'",
                                (pilot, template_id)).fetchone()[0]

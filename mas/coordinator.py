@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import sys
 
 from mas.a2a_transport import WorkerClient, WorkerUnavailable
 from mas.contracts import TaskRequest, TaskResult, TaskStatus, WORKER_FOR_KIND
+from mas.llm_planner import LLMPlanner
 from mas.planner import RulePlanner, observe_task
 from mas.store import FINAL_STATUSES, Store
 from scripts.evidence import record
@@ -111,7 +113,7 @@ class Coordinator:
             await self.dispatch(t['request'], t['assignee'])
 
     # -------------------------------------------------------------- planning
-    def next_task(self, pilot: str) -> TaskRequest | None:
+    async def next_task(self, pilot: str) -> TaskRequest | None:
         age = self.store.state_age_seconds(pilot)
         if age is None or age > self.stale_after:
             why = ('No observation of this pilot yet.' if age is None
@@ -121,6 +123,8 @@ class Coordinator:
 
         state = self.store.latest_state(pilot)
         decision = self.planner.decide(pilot, state, self.store)
+        if inspect.isawaitable(decision):          # the LLM planner is async, the rule planner is not
+            decision = await decision
         self.store.record_decision(decision.planner, decision.rationale,
                                    task_id=decision.task.task_id if decision.task else None, inputs=decision.inputs)
         record('coordinator.decision', agent=AGENT, task_id=decision.task.task_id if decision.task else None,
@@ -138,7 +142,7 @@ class Coordinator:
         active = list(self.pilots)
         while active and self.dispatched < self.max_tasks:
             for pilot in list(active):
-                task = self.next_task(pilot)
+                task = await self.next_task(pilot)
                 if task is None:
                     active.remove(pilot)
                     continue
@@ -169,14 +173,19 @@ def main() -> None:
     ap.add_argument('--stale-after', type=float, default=300)
     ap.add_argument('--max-attempts', type=int, default=3)
     ap.add_argument('--retry-wait', type=float, default=5)
+    ap.add_argument('--planner', choices=('llm', 'rule'), default='llm',
+                    help='llm = Groq decides at decision points (rule fallback); rule = deterministic baseline')
+    ap.add_argument('--budget-db', default='logs/budget.sqlite3',
+                    help='shared LLM budget ledger; use a separate file for assessed runs')
     a = ap.parse_args()
 
     workers = {'mining': WorkerClient(a.mining_url, 'mining')}
     if a.trading_url:
         workers['trading'] = WorkerClient(a.trading_url, 'trading')
+    planner = LLMPlanner(budget_db=a.budget_db) if a.planner == 'llm' else RulePlanner()
     store = Store(a.db)
     try:
-        asyncio.run(Coordinator(store, RulePlanner(), workers, a.pilot, a.max_tasks, a.stale_after,
+        asyncio.run(Coordinator(store, planner, workers, a.pilot, a.max_tasks, a.stale_after,
                                 a.max_attempts, a.retry_wait).run())
     finally:
         store.close()

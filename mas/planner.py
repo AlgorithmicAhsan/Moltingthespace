@@ -15,13 +15,21 @@ from dataclasses import dataclass, field
 from mas.contracts import Constraints, PilotState, TaskKind, TaskRequest
 from mas.store import Store
 
-# Missions the pilot works through, in order. Values from the real Grand Exchange board (2026-11-16).
-MISSION_PLAN = [
+# Mining missions from the real Grand Exchange board (2026-11-16). `poi` = where we know the ore is;
+# None = location unknown, so the mission is not offered until we find it.
+# `alt_pois` = other known (system, poi) spots with the same ore, offered to the LLM for recovery.
+MISSION_CATALOG = [
     {'template_id': 'iron_supply_run', 'ore': 'iron_ore', 'qty': 30, 'reward': 1500,
-     'system': 'haven', 'poi': 'commerce_fields', 'station': 'grand_exchange_station'},
+     'system': 'haven', 'poi': 'commerce_fields', 'station': 'grand_exchange_station', 'alt_pois': []},
     {'template_id': 'first_cargo', 'ore': 'copper_ore', 'qty': 15, 'reward': 1000,
-     'system': 'haven', 'poi': 'commerce_fields', 'station': 'grand_exchange_station'},
+     'system': 'haven', 'poi': 'commerce_fields', 'station': 'grand_exchange_station', 'alt_pois': []},
+    {'template_id': 'copper_requisition', 'ore': 'copper_ore', 'qty': 25, 'reward': 1800,
+     'system': 'haven', 'poi': 'commerce_fields', 'station': 'grand_exchange_station', 'alt_pois': []},
+    {'template_id': 'titanium_extraction_contract', 'ore': 'titanium_ore', 'qty': 20, 'reward': 3500,
+     'system': None, 'poi': None, 'station': 'grand_exchange_station', 'alt_pois': []},
 ]
+# The rule planner's fixed order (the deterministic baseline): cheapest-to-reach first.
+MISSION_PLAN = [m for m in MISSION_CATALOG if m['template_id'] in ('iron_supply_run', 'first_cargo')]
 
 
 @dataclass
@@ -44,12 +52,36 @@ class RulePlanner:
 
     def __init__(self, plan: list[dict] | None = None, constraints: Constraints | None = None):
         self.plan = plan or MISSION_PLAN
-        self.by_template = {m['template_id']: m for m in self.plan}
+        self.by_template = {m['template_id']: m for m in MISSION_CATALOG}
+        self.by_template.update({m['template_id']: m for m in self.plan})
         self.constraints = constraints or Constraints()
 
     def _task(self, pilot: str, kind: TaskKind, params: dict, key: str, why: str) -> TaskRequest:
         return TaskRequest(kind=kind, pilot=pilot, params=params, idempotency_key=key, rationale=why,
                            constraints=self.constraints.model_copy())
+
+    # Task builders, shared with the LLM planner so both produce identical, valid tasks.
+    def accept_task(self, pilot: str, spec: dict, store: Store, why: str) -> TaskRequest:
+        # Key includes how many times we've completed it, so a repeatable mission can be
+        # accepted again later, but the SAME acceptance is never sent twice.
+        times = store.times_completed(pilot, spec['template_id'])
+        return self._task(pilot, TaskKind.ACCEPT_MISSION,
+                          {'template_id': spec['template_id'], 'station_id': spec['station']},
+                          f"{pilot}:accept:{spec['template_id']}:{times}", why)
+
+    def mine_task(self, pilot: str, mission: dict, spec: dict, store: Store, why: str,
+                  system: str | None = None, poi: str | None = None) -> TaskRequest:
+        # Key includes progress AND how many mine tasks we've already sent for this mission,
+        # so a retry after a failure (same progress) is a new task, not a "duplicate".
+        prefix = f"{pilot}:mine:{mission['mission_id']}:"
+        n = store.count_keys(prefix)
+        task = self._task(pilot, TaskKind.MINE,
+                          {'system_id': system or spec['system'], 'poi_id': poi or spec['poi'],
+                           'ore_item_id': spec['ore'], 'target_quantity': spec['qty']},
+                          f"{prefix}{mission.get('progress')}:{n}", why)
+        if (system or spec['system']) != state_system(store, pilot):
+            task.constraints.allow_jump = True
+        return task
 
     def decide(self, pilot: str, state: PilotState, store: Store) -> Decision:
         inputs = state_summary(state)
@@ -66,28 +98,23 @@ class RulePlanner:
                                            {'mission_id': m['mission_id'], 'station_id': spec['station']},
                                            f"{pilot}:complete:{m['mission_id']}", why), why, self.name, inputs)
             why = (f"{spec['template_id']} at {m.get('progress')}; mining {spec['ore']} at {spec['poi']} "
-                   f"(home system, no jump needed) until {spec['qty']}.")
-            return Decision(self._task(pilot, TaskKind.MINE,
-                                       {'system_id': spec['system'], 'poi_id': spec['poi'],
-                                        'ore_item_id': spec['ore'], 'target_quantity': spec['qty']},
-                                       f"{pilot}:mine:{m['mission_id']}:{m.get('progress')}", why),
-                            why, self.name, inputs)
+                   f"until {spec['qty']}.")
+            return Decision(self.mine_task(pilot, m, spec, store, why), why, self.name, inputs)
 
         # 2. Nothing active: accept the next mission in the plan we have not completed yet.
         done = store.completed_templates(pilot)
         for spec in self.plan:
             if spec['template_id'] not in done:
-                # Key includes how many times we've completed it, so a repeatable mission can be
-                # accepted again later, but the SAME acceptance is never sent twice.
-                times = store.times_completed(pilot, spec['template_id'])
                 why = (f"No active mission. Next in plan: {spec['template_id']} ({spec['qty']} {spec['ore']} "
                        f"-> {spec['reward']} cr); mining missions pay ~10x more than selling ore.")
-                return Decision(self._task(pilot, TaskKind.ACCEPT_MISSION,
-                                           {'template_id': spec['template_id'], 'station_id': spec['station']},
-                                           f"{pilot}:accept:{spec['template_id']}:{times}", why),
-                                why, self.name, inputs)
+                return Decision(self.accept_task(pilot, spec, store, why), why, self.name, inputs)
 
         return Decision(None, 'All planned missions completed.', self.name, inputs)
+
+
+def state_system(store: Store, pilot: str) -> str | None:
+    s = store.latest_state(pilot)
+    return s.system_id if s else None
 
 
 def observe_task(pilot: str, why: str) -> TaskRequest:

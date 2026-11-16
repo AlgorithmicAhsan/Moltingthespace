@@ -21,7 +21,7 @@ The day-by-day task list is in [TODO.md](TODO.md) — tick items there when you 
 | Coordinator loop + rule planner — `mas/coordinator.py`, `mas/planner.py` | ✅ tested against the stub worker: full plan, crash/restart, missing worker |
 | Test stub worker — `mas/stub_worker.py` (no game calls; reference for idempotency) | ✅ |
 | Real mining / trading workers (B) | ⬜ |
-| LLM planner (A) | ⬜ next |
+| LLM planner (A) — `mas/llm_planner.py` | ✅ tested offline with a fake LLM (`python -m tests.test_llm_planner`); live Groq run pending |
 | Mining / trading workers | ⬜ not started |
 | Scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` | ⬜ register only once the full loop works |
 
@@ -66,9 +66,21 @@ python -m mas.explore --pilot <your-practice-name>
 python -m mas.stub_worker --role mining --port 9101
 python -m mas.coordinator --pilot test-pilot --mining-url http://127.0.0.1:9101
 
+:: Planner choice: --planner llm (default; Groq decides at decision points, rule fallback)
+::                 --planner rule (deterministic baseline)
+:: Keep dev LLM usage out of the assessed ledger:
+python -m mas.coordinator --pilot test-pilot --planner llm --budget-db logs\budget_dev.sqlite3
+
 :: Offline tests
 python -m tests.test_store
+python -m tests.test_llm_planner
 ```
+
+**When does the LLM decide?** Only at real decision points, to stay inside 300 requests / 250k tokens:
+1. **Which mission next** (no active mission) — options are built by the rules from known, reachable missions.
+2. **How to recover** after a mining task ends partial/failed/rejected — retry here, move to another known belt, or pause.
+
+Routine steps (turn in a finished mission, keep mining an active one) are deterministic. The LLM can only pick an option id the rules offered; anything else, no key, API error or budget exhausted → rule fallback, logged as `rule-fallback`.
 
 **Try the failure cases:**
 - Start the stub with `--delay 6`, press Ctrl+C on the coordinator mid-task, start it again → it resumes the unfinished task with the same key and the worker does **not** run it twice.
