@@ -15,7 +15,9 @@ The day-by-day task list is in [TODO.md](TODO.md) — tick items there when you 
 | Practice pilot registered (password in Windows Credential Manager) | ✅ |
 | **Our MCP client** — `mas/mcp_client.py` | ✅ logs in, validates calls, re-logs-in on expiry, logs with secrets masked |
 | First real game actions over MCP (accept mission, undock, travel, mine) | ✅ confirmed by the game |
-| Coordinator, A2A task handoff, LLM planner, SQLite memory | ⬜ not started |
+| A ↔ B contract — `mas/contracts.py` | ✅ |
+| Coordinator memory (SQLite) — `mas/store.py` | ✅ tested offline (`python -m tests.test_store`) |
+| Coordinator loop, A2A task handoff, LLM planner | ⬜ next |
 | Mining / trading workers | ⬜ not started |
 | Scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` | ⬜ register only once the full loop works |
 

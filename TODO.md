@@ -21,7 +21,7 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 ## Mon 11-16 — Shared formats (both)
 - [x] Task + result message formats → `mas/contracts.py` (TaskRequest / TaskResult, documented in README)
 - [ ] **B:** Read `mas/contracts.py` and agree / propose changes before building workers
-- [ ] **A:** Coordinator SQLite schema: `tasks`, `observations`, `missions` (coordinator's own store)
+- [x] **A:** Coordinator SQLite store `mas/store.py`: `tasks`, `observations`, `missions`, `decisions` + restart recovery (tests: `python -m tests.test_store`)
 - [ ] **B:** Worker idempotency store: completed `idempotency_key` → stored TaskResult
 
 ## Tue 11-17 — First real handoff
