@@ -13,7 +13,8 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [x] First state-changing actions confirmed by the game: accept mission, undock, travel, mine
 - [ ] Partner: set up `.venv` and register your own practice pilot (see README.md)
 - [ ] Fill in group number everywhere `Gxx` appears
-- [ ] **A:** Groq key works (`python -m examples.groq_plan`)
+- [x] Groq key works (`python -m examples.groq_plan` → 1 request, 205 tokens recorded)
+- [ ] Track assessed-run LLM usage separately from development usage (fresh budget DB before scored runs)
 - [ ] Find a richer asteroid belt than Haven's `commerce_fields` (nearly mined out)
 - [ ] Both: decide the open questions in [decisions.md](decisions.md)
 
