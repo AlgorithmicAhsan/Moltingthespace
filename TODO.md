@@ -19,10 +19,10 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [ ] Both: decide the open questions in [decisions.md](decisions.md)
 
 ## Mon 11-16 — Shared formats (both)
-- [ ] Task message format (coordinator → worker over A2A): `task_id`, `role`, `goal`, `params`, `constraints`, `idempotency_key`
-- [ ] Result message format (worker → coordinator): `status`, `game_confirmation`, `state_after`, `error`, `rationale`
-- [ ] SQLite schema: `tasks`, `actions` (MCP calls), `observations`, `completed_missions`
-- [ ] Write the formats down in `contracts/` before anyone builds on them
+- [x] Task + result message formats → `mas/contracts.py` (TaskRequest / TaskResult, documented in README)
+- [ ] **B:** Read `mas/contracts.py` and agree / propose changes before building workers
+- [ ] **A:** Coordinator SQLite schema: `tasks`, `observations`, `missions` (coordinator's own store)
+- [ ] **B:** Worker idempotency store: completed `idempotency_key` → stored TaskResult
 
 ## Tue 11-17 — First real handoff
 - [ ] **A:** Coordinator service sends a real task over A2A and saves it to SQLite

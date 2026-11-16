@@ -124,13 +124,42 @@ async with SpaceMoltMCP(agent='mining') as mcp:
 
 ## Work split
 
-| | Owns |
-|---|---|
-| **A — coordinator side** | coordinator service, LLM planner + budget limits, SQLite task store, restart recovery, missing-worker handling, baseline |
-| **B — game side** | MCP client, mining worker, trading worker, ship safety checks |
-| **Both** | task/result message formats, SQLite schema, logging, live runs, report |
+| | Who | Owns |
+|---|---|---|
+| **A — coordinator side** | Ahsan | coordinator service, LLM planner + budget limits, SQLite task store, restart recovery, missing-worker handling, baseline |
+| **B — game side** | teammate | MCP client (`mas/mcp_client.py`), mining worker, trading worker, ship safety checks |
+| **Both** | | the contract below, logging, live runs, report |
 
-Agree on the **task/result message formats and SQLite schema first** — that is the only place the two halves meet.
+## The A ↔ B contract — `mas/contracts.py`
+
+This is **the only place the two halves meet**. Build against it; change it only by agreement (bump `CONTRACT_VERSION`).
+
+```
+coordinator ──A2A message: TaskRequest JSON──▶ worker
+            ◀──A2A artifact: TaskResult JSON── 
+```
+
+**TaskRequest** (coordinator → worker): `task_id`, `idempotency_key`, `kind`, `pilot`, `params`, `constraints`, `rationale`.
+
+| `kind` | Worker | `params` |
+|---|---|---|
+| `observe` | any | – (read-only snapshot) |
+| `accept_mission` | mining | `template_id` |
+| `mine` | mining | `poi_id`, `system_id`?, `ore_item_id`, `target_quantity` |
+| `complete_mission` | mining | `mission_id`, `station_id` |
+| `scan_market` | trading | `station_id`, `item_ids` |
+| `sell` | trading | `station_id`, `item_id`, `quantity`, `min_price_each` |
+| `travel` | trading | `system_id`, `poi_id`? |
+
+`constraints`: `max_game_actions`, `max_credits_spent`, `min_fuel_after`, `allow_jump`, `allow_combat` (always false), `timeout_seconds`.
+
+**TaskResult** (worker → coordinator): `status` (`completed` / `partial` / `failed` / `rejected` / `duplicate`), `summary`, `actions` (each MCP call + the game's confirmation), `state_after` (fresh credits/location/fuel/cargo/missions), `data`, `error` (`code`, `message`, `retryable`).
+
+**Rules for workers (B):**
+1. Never report success the game didn't confirm — `confirmations` quote the game.
+2. Same `idempotency_key` twice → return the stored result, do **nothing** in the game (no double sale).
+3. Stay inside `constraints`; if a step would break one, stop with `status="rejected"`.
+4. Always return a fresh `state_after` so the coordinator never plans from stale data.
 
 ---
 
