@@ -3,9 +3,9 @@
 Every result it returns is marked: worker="test_stub-<role>", data["test_stub"]=True, and the
 summary starts with "[TEST STUB]". Its results must never be presented as game outcomes.
 
-It also serves as the REFERENCE for the idempotency rule real workers must follow:
-a completed idempotency_key is stored in SQLite and, if seen again, the stored result is
-returned with status=duplicate and nothing is executed.
+It uses the same idempotency layer as the real workers (mas/idempotency.py): a completed
+idempotency_key is stored in SQLite and, if seen again, the stored result is returned with
+status=duplicate and nothing is executed.
 
     python -m mas.stub_worker --role mining --port 9101
     python -m mas.stub_worker --role mining --port 9101 --delay 5      # slow tasks (to kill mid-task)
@@ -14,42 +14,24 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import sqlite3
 import uuid
-from pathlib import Path
 
 from mas.a2a_transport import run_worker
 from mas.contracts import (PilotState, TaskError, TaskKind, TaskRequest, TaskResult, TaskStatus,
                            WORKER_FOR_KIND)
+from mas.idempotency import IdempotencyStore, IdempotentRunner
 
 # What the stub pretends each mission needs (mirrors the real Grand Exchange missions).
 STUB_MISSIONS = {'iron_supply_run': ('iron_ore', 30, 1500), 'first_cargo': ('copper_ore', 15, 1000),
                  'copper_requisition': ('copper_ore', 25, 1800)}
 
 
-class IdempotencyLog:
-    """Completed idempotency_key -> stored TaskResult. Survives worker restarts."""
-
-    def __init__(self, path: str):
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
-        self.db.execute('CREATE TABLE IF NOT EXISTS done(idempotency_key TEXT PRIMARY KEY, result_json TEXT)')
-        self.db.commit()
-
-    def get(self, key: str) -> TaskResult | None:
-        row = self.db.execute('SELECT result_json FROM done WHERE idempotency_key=?', (key,)).fetchone()
-        return TaskResult.from_text(row[0]) if row else None
-
-    def put(self, result: TaskResult) -> None:
-        self.db.execute('INSERT OR REPLACE INTO done VALUES(?,?)', (result.idempotency_key, result.to_text()))
-        self.db.commit()
-
-
 class StubWorker:
     def __init__(self, role: str, delay: float, db: str | None = None):
         self.role, self.delay = role, delay
-        self.done = IdempotencyLog(db or f'logs/stub_{role}.sqlite3')
-        self.in_flight: dict[str, asyncio.Task] = {}   # idempotency_key -> the run currently executing it
+        # Same idempotency layer the real workers use (mas/idempotency.py).
+        self.runner = IdempotentRunner(IdempotencyStore(db or f'logs/stub_{role}.sqlite3'),
+                                       lambda req, resumed: self._execute(req), label='[TEST STUB] ')
         self.states: dict[str, PilotState] = {}
 
     def _state(self, pilot: str) -> PilotState:
@@ -60,28 +42,8 @@ class StubWorker:
         return self.states[pilot]
 
     async def handle(self, req: TaskRequest) -> TaskResult:
-        """Idempotency, in two layers (real workers must do the same):
-        1. key already COMPLETED (stored in SQLite, survives restarts) -> return stored result, do nothing;
-        2. key currently RUNNING (e.g. coordinator restarted and re-sent while we were mid-task)
-           -> wait for that run and return its result, instead of starting a second one."""
-        if (previous := self.done.get(req.idempotency_key)) is not None:
-            previous.task_id = req.task_id          # always answer with the CURRENT request's task_id
-            previous.status = TaskStatus.DUPLICATE
-            previous.summary = f'[TEST STUB] duplicate of {req.task_id}; nothing executed'
-            return previous
-        if (running := self.in_flight.get(req.idempotency_key)) is not None:
-            result = (await asyncio.shield(running)).model_copy(deep=True)
-            result.task_id = req.task_id
-            result.status = TaskStatus.DUPLICATE
-            result.summary = f'[TEST STUB] joined in-flight run of {req.task_id}; nothing executed twice'
-            return result
-        run = asyncio.create_task(self._execute(req))
-        self.in_flight[req.idempotency_key] = run
-        try:
-            return await asyncio.shield(run)   # shield: a dropped connection must not cancel game work
-        finally:
-            if run.done():
-                self.in_flight.pop(req.idempotency_key, None)
+        """Idempotency (completed key -> stored result; running key -> join it) is in IdempotentRunner."""
+        return await self.runner.handle(req)
 
     async def _execute(self, req: TaskRequest) -> TaskResult:
         result = TaskResult(task_id=req.task_id, idempotency_key=req.idempotency_key,
@@ -126,7 +88,6 @@ class StubWorker:
         s.cargo_used = sum(s.cargo.values())
         result.state_after = s.model_copy(deep=True)
         result.summary = f'[TEST STUB] {req.kind.value} {result.status.value} (no game action)'
-        self.done.put(result)
         return result
 
 

@@ -2,7 +2,8 @@
 
 Group project for the FAST-NUCES Agentic AI SpaceMolt assignment. **Due Friday 2026-11-20.**
 The instructor's starter guide is in [README_START_HERE.md](README_START_HERE.md); this file is **our** status page.
-The day-by-day task list is in [TODO.md](TODO.md) — tick items there when you finish them.
+Day-by-day task list: [TODO.md](TODO.md). **How to run: [USAGE.md](USAGE.md).** Architecture diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Report draft: [docs/REPORT.md](docs/REPORT.md).
 
 ---
 
@@ -10,20 +11,19 @@ The day-by-day task list is in [TODO.md](TODO.md) — tick items there when you 
 
 | Area | State |
 |---|---|
-| Environment (`.venv`, pinned requirements) | ✅ working |
-| Starter checks: `verify_local`, `preflight`, MCP discovery, A2A demo | ✅ all pass |
-| Practice pilot registered (password in Windows Credential Manager) | ✅ |
-| **Our MCP client** — `mas/mcp_client.py` | ✅ logs in, validates calls, re-logs-in on expiry, logs with secrets masked |
-| First real game actions over MCP (accept mission, undock, travel, mine) | ✅ confirmed by the game |
-| A ↔ B contract — `mas/contracts.py` | ✅ |
-| Coordinator memory (SQLite) — `mas/store.py` | ✅ tested offline (`python -m tests.test_store`) |
-| A2A transport — `mas/a2a_transport.py` (worker server helper + client) | ✅ |
-| Coordinator loop + rule planner — `mas/coordinator.py`, `mas/planner.py` | ✅ tested against the stub worker: full plan, crash/restart, missing worker |
-| Test stub worker — `mas/stub_worker.py` (no game calls; reference for idempotency) | ✅ |
-| Real mining / trading workers (B) | ⬜ |
-| LLM planner (A) — `mas/llm_planner.py` | ✅ offline tests + live Groq run vs stub (~570 tokens per decision) |
-| Mining / trading workers | ⬜ not started |
-| Scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` | ⬜ register only once the full loop works |
+| Environment (`.venv`, pinned requirements), starter checks | ✅ |
+| MCP client `mas/mcp_client.py` — keyring login, schema validation, re-login, game error codes, safe read retry | ✅ |
+| A ↔ B contract `mas/contracts.py`, A2A transport `mas/a2a_transport.py` | ✅ |
+| Coordinator + SQLite memory + restart recovery (`mas/coordinator.py`, `mas/store.py`) | ✅ |
+| Rule planner (baseline + fallback) and LLM planner with budget limits | ✅ |
+| **Mining worker** `mas/mining_worker.py` — accept / mine / turn in | ✅ live on a practice pilot |
+| **Trading worker** `mas/trading_worker.py` — scan market / sell / travel | ✅ offline; live sale confirmed by probe |
+| Worker idempotency + duplicate-sale guard `mas/idempotency.py` | ✅ incl. crash after the sale |
+| Ship safety checks `mas/safety.py` (allow-list = no combat, fuel, hull, cargo, pirates) | ✅ |
+| Single-agent baseline `mas/baseline.py` + comparison `scripts/run_summary.py` | ✅ built — run it on Thursday |
+| Kill/restart of coordinator **and** worker mid-task (live) | ✅ resumed with the same key, no double run |
+| Cleaned logs + LLM usage + secret check `scripts/clean_logs.py`; ZIP `scripts/build_zip.py` | ✅ |
+| Scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` | ⬜ register only now that the loop works (needs dashboard codes) |
 
 ---
 
@@ -36,131 +36,204 @@ py -3.11 -m venv .venv
 python -m pip install -r requirements.txt
 python -m scripts.verify_local
 ```
+(`uv venv` + `uv pip install -r requirements.txt` works too.)
 
-### Your own practice pilot
-Each of us uses **our own** practice pilot for testing — never the scored pilots.
+### Settings: `.env`
+Copy the template and fill it in. `.env` is git-ignored and never goes into the ZIP.
+```cmd
+copy .env.example .env
+notepad .env
+```
+| Key | Meaning |
+|---|---|
+| `GROQ_API_KEY` | your **own** Groq key (or leave it out and set it in the shell, below) |
+| `GROQ_MODEL` | default `openai/gpt-oss-20b` |
+| `SPACEMOLT_MCP_URL` | default `https://game.spacemolt.com/mcp/v2` |
+| `PILOT_1_USERNAME`, `PILOT_2_USERNAME` | pilots the coordinator runs when no `--pilot` is given |
 
+Variables already set in the shell win over `.env`. **Pilot passwords never go in `.env`** — they live in Windows
+Credential Manager (below).
+
+### Groq key without a file (optional, hidden input)
+```powershell
+$k = Read-Host "Groq key" -AsSecureString; [Environment]::SetEnvironmentVariable('GROQ_API_KEY', [Net.NetworkCredential]::new('', $k).Password, 'User')
+```
+⚠️ `set /p GROQ_API_KEY=...` **echoes the key** — never screenshot/paste that terminal. Exposed key → revoke at console.groq.com/keys.
+
+### Pilots
+Each of us tests on **our own practice pilot** — never on the scored pilots.
 ```cmd
 python examples\pilot_setup.py register --username <your-practice-name> --empire nebula
 python examples\pilot_setup.py status --username <your-practice-name>
 ```
-Replace `<your-practice-name>` completely, **including the `< >`** (CMD treats `<` / `>` as file redirection).
-The password is stored in Windows Credential Manager; our code reads it from there. Never put it in a file.
-
-### Groq key (LLM)
-Set it with **hidden input** (PowerShell), saved for your Windows user so every terminal has it:
-```powershell
-$k = Read-Host "Groq key" -AsSecureString; [Environment]::SetEnvironmentVariable('GROQ_API_KEY', [Net.NetworkCredential]::new('', $k).Password, 'User')
-```
-Open a new terminal, then `python -m examples.groq_plan`.
-⚠️ `set /p GROQ_API_KEY=...` **echoes the key on screen** — never copy/paste that terminal output anywhere (chat, report, screenshots). If a key is ever exposed, revoke it at console.groq.com/keys.
+Replace `<your-practice-name>` completely, **including `< >`** (CMD treats them as redirection). The registration
+code is typed hidden; the generated password goes straight into Windows Credential Manager (service
+`spacemolt-course-test`) and our code reads it from there. An existing pilot: run `status` once, type the password
+(hidden) and answer `y` to store it.
 
 ---
 
-## Running what exists so far
+## Running the system (three terminals, `.venv` active in each)
 
 ```cmd
-:: Read-only look at your pilot's situation (no state changes). Saves raw replies to logs\explore\
-python -m mas.explore --pilot <your-practice-name>
+:: 1. mining worker (A2A server)          2. trading worker (A2A server)
+python -m mas.mining_worker --port 9101    python -m mas.trading_worker --port 9102
 
-:: Coordinator + TEST STUB worker (two terminals). The stub makes NO game calls.
-python -m mas.stub_worker --role mining --port 9101
-python -m mas.coordinator --pilot test-pilot --mining-url http://127.0.0.1:9101
+:: 3. coordinator (LLM planner, rule fallback) — pilots from .env, or repeat --pilot
+python -m mas.coordinator --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102
+python -m mas.coordinator --pilot <practice-pilot> --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102 --db logs\coordinator_dev.sqlite3 --budget-db logs\budget_dev.sqlite3
+```
+Useful flags: `--planner rule` (deterministic), `--max-tasks N`, `--stale-after S`, `--max-attempts N`.
+**Development runs must use `--db logs\coordinator_dev.sqlite3 --budget-db logs\budget_dev.sqlite3`** so the assessed
+ledgers (`logs\coordinator.sqlite3`, `logs\budget.sqlite3`) only contain scored runs.
+If you switch to a **new** coordinator DB for the same pilot, also give the workers new key stores
+(`--db logs\worker_mining_new.sqlite3` etc.), otherwise intent keys that already ran come back as `duplicate`.
 
-:: Planner choice: --planner llm (default; Groq decides at decision points, rule fallback)
-::                 --planner rule (deterministic baseline)
-:: Keep dev LLM usage out of the assessed ledger:
-python -m mas.coordinator --pilot test-pilot --planner llm --budget-db logs\budget_dev.sqlite3
+Workers keep **one MCP session per pilot** open and reuse it — the game answered HTTP 429 / MCP -32603 when we
+opened a new session per task. Avoid running probes/explore against a pilot while its workers are busy.
 
-:: Offline tests
+### Assessed runs (Thursday)
+```cmd
+python -m scripts.runtime start                         :: 8 h cap is tracked here
+python -m mas.coordinator --pilot AI26-Gxx-A --pilot AI26-Gxx-B --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102
+python -m scripts.runtime stop
+python -m scripts.budget                                :: assessed LLM usage
+python -m scripts.run_summary --db logs\coordinator.sqlite3
+```
+
+### Single-agent baseline (comparison)
+One process, no A2A, no LLM — the rule planner drives the same game code in-process:
+```cmd
+python -m mas.baseline --pilot <pilot> --max-tasks 30            :: -> logs\baseline.sqlite3
+python -m scripts.run_summary --db logs\baseline.sqlite3 --db logs\coordinator.sqlite3
+```
+
+### Failure drills (for the demo)
+- **Coordinator crash**: Ctrl+C the coordinator mid-task, start it again → `Recovering 1 unfinished task(s)`; the
+  task is re-sent with the same `idempotency_key`; the worker returns the stored result or joins/resumes the run.
+- **Worker crash**: close a worker window mid-task, start it again → the coordinator retries with back-off; the worker
+  logs `worker.resume` and reconciles with the game before acting (a sale is never repeated).
+- **Worker missing**: start the coordinator without a worker → 3 attempts with back-off → task abandoned → pilot paused.
+
+### Read-only tools
+```cmd
+python -m mas.explore --pilot <pilot>         :: raw replies -> logs\explore\
+python -m mas.stub_worker --role mining --port 9101   :: TEST STUB (no game calls) for coordinator-only testing
+```
+
+### Offline tests (no network, no game, no Groq)
+```cmd
+python -m tests.test_game_state     :: parsers on replies captured from the live game
+python -m tests.test_workers        :: real worker code vs. a fake game: idempotency, duplicate-sale guard, safety
+python -m tests.test_full_loop      :: coordinator + planner + workers + fake game, incl. restart
 python -m tests.test_store
 python -m tests.test_llm_planner
 ```
 
-**When does the LLM decide?** Only at real decision points, to stay inside 300 requests / 250k tokens:
-1. **Which mission next** (no active mission) — options are built by the rules from known, reachable missions.
-2. **How to recover** after a mining task ends partial/failed/rejected — retry here, move to another known belt, or pause.
-
-Routine steps (turn in a finished mission, keep mining an active one) are deterministic. The LLM can only pick an option id the rules offered; anything else, no key, API error or budget exhausted → rule fallback, logged as `rule-fallback`.
-
-**Try the failure cases:**
-- Start the stub with `--delay 6`, press Ctrl+C on the coordinator mid-task, start it again → it resumes the unfinished task with the same key and the worker does **not** run it twice.
-- Run the coordinator with no worker started → 3 attempts per task with backoff, task abandoned, pilot paused after 3 failures.
-
-## For B: building a real worker
-Use the same helper the stub uses — you only write `handle(req) -> TaskResult`:
-```python
-from mas.a2a_transport import run_worker
-from mas.contracts import TaskRequest, TaskResult
-
-async def handle(req: TaskRequest) -> TaskResult:
-    ...   # MCP calls via mas.mcp_client, then return a TaskResult
-
-run_worker('mining', 9101, handle, description='Mining worker', skills=[('mine', 'Mine ore at a POI')])
+### Submission
+```cmd
+python -m scripts.clean_logs --since 2026-11-19     :: -> submission\logs\ (events, LLM usage, run summary); refuses on secrets
+python -m scripts.build_zip --group Gxx              :: -> dist\Moltingthespace_Gxx.zip (secret-scanned; no .env/logs/DBs)
 ```
-Copy the idempotency part of `mas/stub_worker.py` (`IdempotencyLog` + the in-flight check in `handle`).
 
 ---
 
 ## Code layout
 
 ```
-mas/                    ← OUR code
-  mcp_client.py         shared authenticated MCP client (used by every agent)
-  explore.py            read-only exploration script
-examples/, scripts/,    ← instructor starter (only two small bug fixes, below)
-templates/
-logs/                   ← runtime output, NOT committed (events, DBs, raw game replies)
-TODO.md                 ← day-by-day task list
+mas/
+  contracts.py        A <-> B contract (TaskRequest / TaskResult)
+  coordinator.py      coordinator loop: fresh state -> plan -> dispatch over A2A -> store result; recovery
+  planner.py          rule planner (baseline + fallback + option builder); mission catalogue
+  llm_planner.py      Groq decides at decision points; budget-limited; rule fallback
+  store.py            coordinator SQLite memory
+  a2a_transport.py    A2A worker server helper + client
+  local_transport.py  in-process client (baseline, tests)
+  mcp_client.py       authenticated MCP client
+  game_state.py       game text/JSON -> PilotState
+  game_worker.py      shared worker base: TaskContext (act/query/goto), result building
+  mining_worker.py    A2A mining worker
+  trading_worker.py   A2A trading/logistics worker
+  idempotency.py      worker idempotency store + runner
+  safety.py           ship safety checks
+  baseline.py         single-agent baseline
+  env.py              .env loader
+  explore.py, stub_worker.py
+scripts/  run_summary.py, clean_logs.py, build_zip.py  (+ instructor starter scripts)
+tests/    offline tests + fake_game.py
+docs/     ARCHITECTURE.md, REPORT.md
+logs/     runtime output — NOT committed
 ```
 
-### Using the MCP client
+### MCP client in one glance
 ```python
 from mas.mcp_client import SpaceMoltMCP, GameError
-
 async with SpaceMoltMCP(agent='mining') as mcp:
-    await mcp.login(username)                       # password comes from Credential Manager
-    status = await mcp.call('spacemolt', 'get_status')
+    await mcp.login(username)                       # password from Credential Manager
     await mcp.call('spacemolt', 'travel', id='commerce_fields', task_id='T-001')
 ```
-- Every call is checked against the game's tool schema **before** it is sent (wrong parameter name/type → `ValidationError`).
-- Game rejections raise `GameError` with `.code` and `.message`.
-- Expired session → logs in again once and retries.
-- Every call is logged to `logs/events.jsonl` with `password`, `session_id`, `token` masked.
+Schema-checked before sending; game errors raise `GameError(code, message)` with the game's own code
+(e.g. `depleted`); expired session → one re-login; read-only queries retried once on a server error;
+default timeout 400 s because jumps block for over a minute.
 
 ### Changes we made to the starter (and why)
 | File | Change | Why |
 |---|---|---|
-| `scripts/verify_local.py` | Skip `.venv`, `.git`, caches when parsing `.py` files | It parsed third-party packages in `.venv`; one starts with a BOM character and crashed the check. |
-| `examples/mcp_discover.py` | Print as UTF-8 | Game tool descriptions contain characters like `↔` that crash the Windows console (`UnicodeEncodeError`). |
+| `scripts/verify_local.py` | Skip `.venv`, `.git`, caches when parsing `.py` files | It parsed third-party packages; one has a BOM and crashed the check. |
+| `examples/mcp_discover.py` | Print as UTF-8 | Tool descriptions contain `↔` etc. → `UnicodeEncodeError` on Windows. |
+| `scripts/evidence.py` | `record()` honours `MAS_EVENTS_PATH` (default unchanged) | Offline tests write their events to a temp file instead of the real run log. |
 
 ---
 
-## What we've learned about the game
+## The A ↔ B contract — `mas/contracts.py`
 
-**How the API behaves**
-- 1 tick = **10 seconds**; most actions are limited to one per tick.
-- State-changing actions **block until done** and return structured data (undock ≈ 9 s, travel within a system ≈ 40 s, mine ≈ 10 s).
-- Query actions (`get_status`, `get_system`, `get_missions`, …) return **text tables**, not JSON → agents must parse text.
-- MCP login replies in plain text (`Session ID: …`); the client handles this.
+```
+coordinator ──A2A message: TaskRequest JSON──▶ worker
+            ◀──A2A artifact: TaskResult JSON──
+```
 
-**Economy — missions beat selling ore**
-- Selling raw ore on the market pays almost nothing (iron ≈ 4 cr, copper ≈ 6 cr, and no buyers for either at Grand Exchange).
-- Starter missions at Grand Exchange (Haven) pay well, at difficulty 1:
-
-| Mission | Task | Reward |
+| `kind` | Worker | `params` |
 |---|---|---|
-| `iron_supply_run` | mine 30 iron ore | 1,500 cr |
-| `first_cargo` | mine 15 copper ore | 1,000 cr |
-| `copper_requisition` | copper delivery | 1,800 cr |
-| `market_participation_selling` | sell 10 units on the exchange (a buyer must fill it) | 1,000 cr |
+| `observe` | any | – (read-only snapshot) |
+| `accept_mission` | mining | `template_id`, `station_id` |
+| `mine` | mining | `poi_id`, `system_id`?, `ore_item_id` (or `"any"`), `target_quantity` |
+| `complete_mission` | mining | `mission_id`, `station_id` |
+| `scan_market` | trading | `station_id`, `item_ids` |
+| `sell` | trading | `station_id`, `item_id`, `quantity`, `min_price_each` |
+| `travel` | trading | `system_id`, `poi_id`? |
 
-  → A few of these together cover the grading targets (≥ 2,000 cr earned, ≥ 30 ore, 1 genuine sale) with very little spending.
+`constraints`: `max_game_actions`, `max_credits_spent`, `min_fuel_after`, `allow_jump`, `allow_combat` (always false),
+`timeout_seconds`. Result `status`: `completed` / `partial` / `failed` / `rejected` / `duplicate`.
 
-**⚠️ The Haven belt (`commerce_fields`) is almost mined out**
-- Each mine cycle yields **1 unit** of a *randomly chosen* deposit (iron, copper, nickel, silicon, trade crystal).
-- Only ~8–10 units of iron and copper are left; in a test, only 1 of 4 cycles hit iron.
-- **Next step:** check belts in neighbouring systems (`market_prime` 407 GU, `traders_rest` 514 GU) for richer deposits. A jump there also counts toward "Systems Explored ≥ 2".
+Worker rules: (1) never report what the game did not confirm — `actions[].confirmation` quotes the game;
+(2) same key twice → stored result, nothing done; interrupted key → reconcile first; (3) stay inside constraints
+(else `rejected`); (4) always a fresh `state_after`.
+
+---
+
+## What we've learned about the game (live, 2026-11-16/17)
+
+**API**
+- 1 tick = 10 s; one action per tick. State-changing actions **block** (undock ≈ 9 s, in-system travel ≈ 40 s,
+  mine ≈ 10 s, **jump > 60 s**) and return JSON with `ship`, `cargo`, `location`, `player`.
+- Queries return **text tables** (`get_status`, `get_system`, `get_poi`, `get_active_missions`, `view_market`,
+  `find_route`); `get_status` has no POI id → we also call `get_poi`/`get_system`.
+- Errors come as text `Error: <code>: <message>` (e.g. `depleted`, `poi_not_visible`).
+- `find_route(id=<system|poi|base>)` gives the hop list and fuel; Haven → Market Prime is 1 jump, 1 fuel.
+
+**Economy**
+- Mission progress counts ore mined **after** accepting. Starter mining missions: iron_supply_run 30 iron → 1,500 cr;
+  first_cargo 15 copper → 1,000; copper_requisition 25 copper → 1,800. `market_participation_selling`: sell 10
+  units of anything → 1,000 cr (also our "genuine sale").
+- Bids at Grand Exchange: **trade_crystal ~299 cr**, iron 3 cr, copper none. Gold Run Extraction Hub bought
+  **silicon at 345 cr** (sold 1 in a probe).
+- Each mine cycle draws one deposit at random, weighted by richness.
+
+**Belts**
+- Haven `commerce_fields` shows iron/copper `remaining` near 0 but **regenerates**: one 40-action task mined
+  33 units (15 trade crystal, 9 iron, 8 copper, 1 silicon) with only 5 `depleted` cycles. Copper for a mission is slow.
+- Gold Run `gold_run_mineral_fields` (2 jumps): carbon/vanadium/palladium/gold, nearly empty when probed.
+- Market Prime has no asteroid belt (gas plume only, needs a gas harvester).
 
 ---
 
@@ -168,46 +241,12 @@ async with SpaceMoltMCP(agent='mining') as mcp:
 
 | | Who | Owns |
 |---|---|---|
-| **A — coordinator side** | Ahsan | coordinator service, LLM planner + budget limits, SQLite task store, restart recovery, missing-worker handling, baseline |
-| **B — game side** | teammate | MCP client (`mas/mcp_client.py`), mining worker, trading worker, ship safety checks |
-| **Both** | | the contract below, logging, live runs, report |
-
-## The A ↔ B contract — `mas/contracts.py`
-
-This is **the only place the two halves meet**. Build against it; change it only by agreement (bump `CONTRACT_VERSION`).
-
-```
-coordinator ──A2A message: TaskRequest JSON──▶ worker
-            ◀──A2A artifact: TaskResult JSON── 
-```
-
-**TaskRequest** (coordinator → worker): `task_id`, `idempotency_key`, `kind`, `pilot`, `params`, `constraints`, `rationale`.
-
-| `kind` | Worker | `params` |
-|---|---|---|
-| `observe` | any | – (read-only snapshot) |
-| `accept_mission` | mining | `template_id`, `station_id` |
-| `mine` | mining | `poi_id`, `system_id`?, `ore_item_id`, `target_quantity` |
-| `complete_mission` | mining | `mission_id`, `station_id` |
-| `scan_market` | trading | `station_id`, `item_ids` |
-| `sell` | trading | `station_id`, `item_id`, `quantity`, `min_price_each` |
-| `travel` | trading | `system_id`, `poi_id`? |
-
-`constraints`: `max_game_actions`, `max_credits_spent`, `min_fuel_after`, `allow_jump`, `allow_combat` (always false), `timeout_seconds`.
-
-**TaskResult** (worker → coordinator): `status` (`completed` / `partial` / `failed` / `rejected` / `duplicate`), `summary`, `actions` (each MCP call + the game's confirmation), `state_after` (fresh credits/location/fuel/cargo/missions), `data`, `error` (`code`, `message`, `retryable`).
-
-**Rules for workers (B):**
-1. Never report success the game didn't confirm — `confirmations` quote the game.
-2. Same `idempotency_key` twice → return the stored result, do **nothing** in the game (no double sale).
-3. Stay inside `constraints`; if a step would break one, stop with `status="rejected"`.
-4. Always return a fresh `state_after` so the coordinator never plans from stale data.
-
----
+| **A — coordinator side** | Ahsan | coordinator, LLM planner + budget, SQLite store, recovery, missing-worker handling, baseline |
+| **B — game side** | teammate | MCP client, mining worker, trading worker, idempotency, ship safety checks |
+| **Both** | | contract, logging, live runs, report |
 
 ## Rules we follow
-
-- **Never commit secrets**: Groq key, pilot passwords, registration codes, session IDs. `.env` and `logs/` are git-ignored.
+- **Never commit secrets**: Groq key, pilot passwords, registration codes, session IDs. `.env` and `logs/` are git-ignored;
+  `scripts/clean_logs.py` and `scripts/build_zip.py` refuse to write output that contains one.
 - **Practice on practice pilots.** Scored pilots must be fresh; their stats are lifetime counters.
-- **Don't invent game results.** If an action fails, log it, re-read game state, and stop unsafe retries.
-- If you change starter code, write down **what and why** in the table above.
+- **Don't invent game results.** Failures are logged with the game's code; state is re-read; unsafe retries stop.

@@ -14,7 +14,7 @@ Rules both sides follow:
   2. `idempotency_key` is unique per intended game effect. A worker that receives a key it has
      already completed returns the stored result and does NOTHING in the game (no double sale).
      If the key is still RUNNING (re-sent after a coordinator restart), wait for that run and
-     return its result — never start a second run. See mas/stub_worker.py for a reference.
+     return its result — never start a second run. See mas/idempotency.py.
      A result always echoes the request's task_id and idempotency_key.
   3. Workers stay inside `constraints`; if a step would break one, stop and return status="rejected".
   4. Every result carries a fresh `state_after`, so the coordinator never plans from stale data.

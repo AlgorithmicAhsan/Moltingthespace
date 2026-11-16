@@ -210,17 +210,65 @@ class Store:
             args.append(status)
         return [dict(r) for r in self.db.execute(q, args)]
 
+    def park_mission(self, pilot: str, mission_id: str, template_id: str | None = None) -> None:
+        """Planner decided to leave an active mission alone for now (e.g. its ore is depleted)."""
+        self.db.execute("INSERT INTO missions(mission_id, pilot, template_id, status) VALUES(?,?,?,'parked') "
+                        "ON CONFLICT(mission_id) DO UPDATE SET status='parked'", (mission_id, pilot, template_id))
+        self.db.commit()
+
+    def parked_missions(self, pilot: str) -> set[str]:
+        return {m['mission_id'] for m in self.missions(pilot, 'parked')}
+
     def completed_templates(self, pilot: str) -> set[str]:
         return {m['template_id'] for m in self.missions(pilot, 'completed') if m['template_id']}
 
-    def count_keys(self, prefix: str) -> int:
-        """How many tasks have an idempotency_key starting with prefix (e.g. mine tasks for one mission)."""
-        return self.db.execute('SELECT COUNT(*) FROM tasks WHERE idempotency_key LIKE ?',
-                               (prefix.replace('%', r'\%') + '%',)).fetchone()[0]
+    def count_keys(self, prefix: str, exclude_statuses: tuple[str, ...] = ()) -> int:
+        """How many tasks have an idempotency_key starting with prefix (e.g. mine tasks for one mission),
+        optionally not counting tasks in some statuses (e.g. failed/abandoned = the game never answered)."""
+        q = 'SELECT COUNT(*) FROM tasks WHERE idempotency_key LIKE ?'
+        if exclude_statuses:
+            q += f" AND status NOT IN ({','.join('?' * len(exclude_statuses))})"
+        return self.db.execute(q, (prefix.replace('%', r'\%') + '%', *exclude_statuses)).fetchone()[0]
 
     def last_task(self, pilot: str) -> dict | None:
         r = self.db.execute('SELECT * FROM tasks WHERE pilot=? ORDER BY created_at DESC LIMIT 1', (pilot,)).fetchone()
         return dict(r) if r else None
+
+    def latest_result(self, pilot: str, kind: str) -> dict | None:
+        """Newest completed result of a task kind: {'data': ..., 'cargo': cargo right after it, 'finished_at'}."""
+        r = self.db.execute("SELECT result_json, finished_at FROM tasks WHERE pilot=? AND kind=? AND result_json IS NOT NULL"
+                            " AND status IN ('completed','duplicate') ORDER BY finished_at DESC LIMIT 1",
+                            (pilot, kind)).fetchone()
+        if not r:
+            return None
+        res = TaskResult.from_text(r['result_json'])
+        return {'data': res.data, 'cargo': res.state_after.cargo if res.state_after else None,
+                'finished_at': r['finished_at']}
+
+    def deposit_intel(self) -> dict[tuple[str, str], dict]:
+        """Latest deposit readings seen by ANY pilot's mine tasks: (poi, ore) -> {remaining, richness, seen_at, yield}.
+        `yield` = units of that ore our last task there actually got, which matters more than the display."""
+        intel: dict[tuple[str, str], dict] = {}
+        for res_json, finished in self.db.execute(
+                "SELECT result_json, finished_at FROM tasks WHERE kind='mine' AND result_json IS NOT NULL "
+                "ORDER BY finished_at"):
+            d = json.loads(res_json).get('data', {})
+            poi = d.get('poi')
+            for r in d.get('poi_resources') or []:
+                if poi and r.get('item_id'):
+                    intel[(poi, r['item_id'])] = {'remaining': r.get('remaining'), 'richness': r.get('richness'),
+                                                  'seen_at': finished, 'yield': (d.get('mined') or {}).get(r['item_id'], 0),
+                                                  'cycles': d.get('cycles')}
+        return intel
+
+    def visited_systems(self, pilot: str) -> list[str]:
+        """Systems this pilot has been observed in (from stored observations), first-seen order."""
+        seen: list[str] = []
+        for (js,) in self.db.execute('SELECT state_json FROM observations WHERE pilot=? ORDER BY id', (pilot,)):
+            sid = json.loads(js).get('system_id')
+            if sid and sid not in seen:
+                seen.append(sid)
+        return seen
 
     def times_completed(self, pilot: str, template_id: str) -> int:
         return self.db.execute("SELECT COUNT(*) FROM missions WHERE pilot=? AND template_id=? AND status='completed'",

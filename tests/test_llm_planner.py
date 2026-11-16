@@ -47,11 +47,11 @@ async def run() -> None:
         db = budget.connection(bdb); assert budget.usage(db)['requests'] == 1; db.close()
         print('[PASS] valid LLM choice becomes the task; budget records the request')
 
-        # 2. Invalid option id -> rule fallback (rule plan starts with iron_supply_run).
+        # 2. Invalid option id -> rule fallback (rule plan starts with the selling mission).
         p = LLMPlanner(budget_db=bdb, completer=FakeLLM(['{"choice": "buy_a_battleship", "reason": "yolo"}']),
                        max_wait=0)
         d = await p.decide('p1', s, store)
-        assert d.planner == 'rule-fallback' and d.task.params['template_id'] == 'iron_supply_run'
+        assert d.planner == 'rule-fallback' and d.task.params['template_id'] == 'market_participation_selling'
         print('[PASS] invalid LLM choice is rejected -> rule fallback')
 
         # 3. LLM error -> rule fallback, request recorded as failed. (Wait out the 2/min limit with a fresh ledger.)
@@ -95,6 +95,46 @@ async def run() -> None:
             if saved:
                 os.environ['GROQ_API_KEY'] = saved
         print('[PASS] no GROQ_API_KEY -> rule fallback, no budget used')
+        # 7. Stalled mission -> LLM parks it and takes another mission; the parked one is not mined again.
+        stuck = {'mission_id': 'm7', 'template_id': 'copper_requisition', 'progress': '0/25', 'complete': False,
+                 'objectives': []}
+        s = observe(store, 'p7', **base, active_missions=[stuck])
+        first = (await LLMPlanner(budget_db=str(Path(tmp) / 'b7a.sqlite3'), completer=FakeLLM([])).decide('p7', s, store)).task
+        store.create_task(first, 'mining')
+        store.record_result(TaskResult(task_id=first.task_id, idempotency_key=first.idempotency_key, worker='t',
+                                       pilot='p7', status=TaskStatus.FAILED,
+                                       error=TaskError(code='depleted', message='4 empty cycles')))
+        llm = FakeLLM(['{"choice": "park", "reason": "copper is depleted here"}',
+                       '{"choice": "market_participation_selling", "reason": "achievable with mixed ore"}'])
+        d = await LLMPlanner(budget_db=str(Path(tmp) / 'b7.sqlite3'), completer=llm).decide('p7', s, store)
+        assert llm.calls == 2 and d.task.kind == TaskKind.ACCEPT_MISSION
+        assert d.task.params['template_id'] == 'market_participation_selling' and 'park' in d.rationale
+        assert store.parked_missions('p7') == {'m7'}
+        print('[PASS] stalled mission -> LLM parks it and picks another mission (parked one left alone)')
+        # 8. Cash-in (rule step, no LLM): valuable cargo -> scan bids -> sell above 80% of best bid;
+        #    a stack that failed to sell is not retried until the cargo changes.
+        from mas.planner import RulePlanner
+        rp = RulePlanner()
+        cargo = {'trade_crystal': 15, 'iron_ore': 9}
+        s = observe(store, 'p8', **base, cargo=cargo, cargo_used=24, cargo_capacity=110)
+        scan = rp.decide('p8', s, store).task
+        assert scan.kind == TaskKind.SCAN_MARKET and scan.params['item_ids'] == ['iron_ore', 'trade_crystal']
+        store.create_task(scan, 'trading')
+        store.record_result(TaskResult(task_id=scan.task_id, idempotency_key=scan.idempotency_key, worker='t',
+                                       pilot='p8', status=TaskStatus.COMPLETED, state_after=s,
+                                       data={'station_id': 'grand_exchange_station',
+                                             'prices': {'trade_crystal': {'best_buy': 299}, 'iron_ore': {'best_buy': 3}}}))
+        sell = rp.decide('p8', s, store).task
+        assert sell.kind == TaskKind.SELL and sell.params == {'station_id': 'grand_exchange_station',
+                                                              'item_id': 'trade_crystal', 'quantity': 15,
+                                                              'min_price_each': 239}, sell.params
+        store.create_task(sell, 'trading')
+        store.record_result(TaskResult(task_id=sell.task_id, idempotency_key=sell.idempotency_key, worker='t',
+                                       pilot='p8', status=TaskStatus.REJECTED, state_after=s,
+                                       error=TaskError(code='no_buyers', message='bids moved')))
+        nxt = rp.decide('p8', s, store).task
+        assert nxt.kind == TaskKind.ACCEPT_MISSION, nxt      # iron at 3 cr is below MIN_SALE_PRICE; no re-sell loop
+        print('[PASS] cash-in: scan -> sell trade_crystal (floor 239 cr); failed stack not retried')
         store.close()
     print('LLM PLANNER TESTS PASS')
 

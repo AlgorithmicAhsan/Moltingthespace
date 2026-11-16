@@ -103,6 +103,11 @@ class WorkerUnavailable(RuntimeError):
     """Could not reach the worker (not started, crashed, wrong port). Safe to retry later."""
 
 
+class WorkerStillRunning(WorkerUnavailable):
+    """The worker answered before the task finished (A2A state still WORKING). Re-sending the same
+    idempotency_key joins the run in progress, so the coordinator waits and asks again."""
+
+
 class WorkerClient:
     def __init__(self, url: str, role: str):
         self.url, self.role = url.rstrip('/'), role
@@ -132,5 +137,7 @@ class WorkerClient:
             for part in artifact.parts:
                 if part.text:
                     return TaskResult.from_text(part.text), final.id
+        if final.status.state in (TaskState.TASK_STATE_WORKING, TaskState.TASK_STATE_SUBMITTED):
+            raise WorkerStillRunning(f'{self.role} worker still working on A2A task {final.id}')
         raise WorkerUnavailable(f'{self.role} worker finished A2A task {final.id} without a TaskResult '
                                 f'(state={final.status.state})')

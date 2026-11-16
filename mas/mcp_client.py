@@ -10,7 +10,9 @@ Responsibilities:
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import re
 from contextlib import AsyncExitStack
 from typing import Any
@@ -18,14 +20,20 @@ from typing import Any
 import keyring
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 
 from scripts.evidence import record
 
-MCP_URL = 'https://game.spacemolt.com/mcp/v2'
+MCP_URL = os.environ.get('SPACEMOLT_MCP_URL', 'https://game.spacemolt.com/mcp/v2')
+# State-changing actions block until done: a jump between systems took over 60 s in testing.
+DEFAULT_TIMEOUT = 400.0
 VAULT = 'spacemolt-course-test'  # keyring service name used by examples/pilot_setup.py
 SECRET_ARGS = {'password', 'session_id', 'registration_code', 'token'}
 NO_SESSION_ACTIONS = {('spacemolt_auth', 'register'), ('spacemolt_auth', 'login'),
                       ('spacemolt_auth', 'login_token'), ('spacemolt_auth', 'help')}
+# Read-only actions: safe to repeat after a transient server error. Never extended to state-changing
+# actions (travel, mine, sell, ...): those may have executed before the error came back.
+READ_ONLY_PREFIXES = ('get_', 'view_', 'find_', 'inspect', 'search_', 'help', 'analyze_', 'estimate_')
 JSON_TYPES = {'string': str, 'integer': int, 'boolean': bool, 'array': list, 'object': dict}
 
 
@@ -79,12 +87,19 @@ def _parse_result(result) -> dict:
     return data
 
 
+_CODE_IN_TEXT = re.compile(r'^\s*Error:\s*([a-z][a-z0-9_]*):\s*(.*)', re.S)
+
+
 def _error_of(data: dict) -> tuple[str, str] | None:
     err = data.get('error')
     if data.get('_is_error') or err or data.get('success') is False:
         if isinstance(err, dict):
             return str(err.get('code') or 'error'), str(err.get('message') or err)
-        return 'error', str(err or data.get('message') or data.get('text') or 'unknown error')[:500]
+        message = str(err or data.get('message') or data.get('text') or 'unknown error')[:500]
+        # Game errors arrive as text like "Error: depleted: Resources depleted" -> code "depleted".
+        if m := _CODE_IN_TEXT.match(message):
+            return m.group(1), m.group(2).strip()
+        return 'error', message
     return None
 
 
@@ -95,8 +110,8 @@ class SpaceMoltMCP:
             status = await mcp.call('spacemolt', 'get_status')
     """
 
-    def __init__(self, agent: str = 'system', url: str = MCP_URL, timeout: float = 60.0):
-        self.agent, self.url, self.timeout = agent, url, timeout
+    def __init__(self, agent: str = 'system', url: str | None = None, timeout: float = DEFAULT_TIMEOUT):
+        self.agent, self.url, self.timeout = agent, url or os.environ.get('SPACEMOLT_MCP_URL', MCP_URL), timeout
         self.schemas: dict[str, dict] = {}
         self.session_id: str | None = None
         self.username: str | None = None
@@ -105,10 +120,16 @@ class SpaceMoltMCP:
 
     async def __aenter__(self):
         self._stack = AsyncExitStack()
-        read, write = await self._stack.enter_async_context(streamable_http_client(self.url))
-        self._session = await self._stack.enter_async_context(ClientSession(read, write))
-        await self._session.initialize()
-        tools = (await self._session.list_tools()).tools
+        try:
+            read, write = await self._stack.enter_async_context(streamable_http_client(self.url))
+            self._session = await self._stack.enter_async_context(ClientSession(read, write))
+            await self._session.initialize()
+            tools = (await self._session.list_tools()).tools
+        except BaseException:
+            # __aexit__ is not called when __aenter__ fails. Close the transport here, or its anyio task group
+            # is left open and later cancels whatever task is around it (seen live: the A2A executor).
+            await self._stack.aclose()
+            raise
         self.schemas = {t.name: (t.input_schema or {}) for t in tools}
         record('mcp.initialized', agent=self.agent, data={'url': self.url, 'tools': sorted(self.schemas)})
         return self
@@ -171,7 +192,15 @@ class SpaceMoltMCP:
 
         record('mcp.call', agent=self.agent, task_id=task_id,
                data={'tool': tool, 'args': _sanitize(args)})
-        result = await self._session.call_tool(tool, args, read_timeout_seconds=self.timeout)
+        try:
+            result = await self._session.call_tool(tool, args, read_timeout_seconds=self.timeout)
+        except MCPError as e:
+            if not action.startswith(READ_ONLY_PREFIXES):
+                raise
+            record('mcp.retry_read', agent=self.agent, task_id=task_id,
+                   data={'tool': tool, 'action': action, 'error': str(e)[:200]})
+            await asyncio.sleep(2)
+            result = await self._session.call_tool(tool, args, read_timeout_seconds=self.timeout)
         data = _parse_result(result)
 
         if (err := _error_of(data)) is not None:

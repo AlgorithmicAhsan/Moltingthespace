@@ -1,6 +1,6 @@
 """Append-only JSONL events with secret redaction and independent timestamps."""
 from __future__ import annotations
-import json, re, time
+import json, os, re, time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,8 +14,9 @@ def scrub(value):
     if isinstance(value,str): return KEYPAT.sub('[REDACTED GROQ KEY]',value)
     return value
 
-def record(event, *, agent='system', task_id=None, data=None, path='logs/events.jsonl'):
-    p=Path(path); p.parent.mkdir(parents=True,exist_ok=True)
+def record(event, *, agent='system', task_id=None, data=None, path=None):
+    # MAS_EVENTS_PATH lets offline tests write elsewhere, so they never mix into the real run log.
+    p=Path(path or os.environ.get('MAS_EVENTS_PATH','logs/events.jsonl')); p.parent.mkdir(parents=True,exist_ok=True)
     item={'time_utc':datetime.now(timezone.utc).isoformat(), 'monotonic_seconds':time.monotonic(),
           'event':event,'agent':agent,'task_id':task_id,'data':scrub(data or {})}
     with p.open('a',encoding='utf-8') as f: f.write(json.dumps(item,ensure_ascii=False,default=str)+'\n')

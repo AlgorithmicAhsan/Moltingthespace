@@ -13,7 +13,8 @@ Failure handling:
   - Results with status failed/rejected count as failures; 3 in a row pauses the pilot.
   - On startup, unfinished tasks from a previous run are resumed first (see mas/store.py).
 
-    python -m mas.coordinator --pilot <name> --mining-url http://127.0.0.1:9101
+    python -m mas.coordinator --pilot <name> --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102
+    (no --pilot: uses PILOT_1_USERNAME / PILOT_2_USERNAME from .env)
 """
 from __future__ import annotations
 
@@ -22,8 +23,9 @@ import asyncio
 import inspect
 import sys
 
-from mas.a2a_transport import WorkerClient, WorkerUnavailable
+from mas.a2a_transport import WorkerClient, WorkerStillRunning, WorkerUnavailable
 from mas.contracts import TaskRequest, TaskResult, TaskStatus, WORKER_FOR_KIND
+from mas.env import load_env, pilots_from_env
 from mas.llm_planner import LLMPlanner
 from mas.planner import RulePlanner, observe_task
 from mas.store import FINAL_STATUSES, Store
@@ -40,6 +42,7 @@ class Coordinator:
         self.max_tasks, self.stale_after = max_tasks, stale_after
         self.max_attempts, self.retry_wait = max_attempts, retry_wait
         self.dispatched = 0
+        self.force_observe: set[str] = set()   # pilots whose stored state proved stale
 
     # ----------------------------------------------------------------- routing
     def assignee_for(self, req: TaskRequest) -> str:
@@ -60,8 +63,11 @@ class Coordinator:
             if row['status'] in FINAL_STATUSES:
                 record('coordinator.skip_duplicate', agent=AGENT, task_id=req.task_id,
                        data={'idempotency_key': req.idempotency_key, 'status': row['status']})
+                # We planned something that already ran: our stored state must be stale. Re-observe first.
+                self.force_observe.add(req.pilot)
                 return TaskResult.from_text(row['result_json']) if row['result_json'] else None
 
+        still_running_until = None
         while True:
             self.store.mark_sent(req.task_id)
             attempts = self.store.get_task(req.task_id)['attempts']
@@ -71,6 +77,19 @@ class Coordinator:
             print(f'  -> {assignee:<7} {req.kind.value:<16} {req.task_id}  (attempt {attempts})')
             try:
                 result, a2a_id = await self.workers[assignee].send(req)
+            except WorkerStillRunning as e:
+                # Not a failure: the worker is busy with this key. Re-sending joins that run (worker idempotency).
+                still_running_until = still_running_until or (asyncio.get_running_loop().time()
+                                                              + req.constraints.timeout_seconds + 60)
+                if asyncio.get_running_loop().time() < still_running_until:
+                    record('a2a.still_running', agent=AGENT, task_id=req.task_id, data={'worker': assignee})
+                    print(f'  .. {assignee} still working on {req.task_id}; waiting to join it')
+                    self.store.db.execute('UPDATE tasks SET attempts=attempts-1 WHERE task_id=?', (req.task_id,))
+                    await asyncio.sleep(10)
+                    continue
+                self.store.give_up(req.task_id, 'worker_timeout', f'{e} for longer than the task timeout')
+                record('coordinator.task_abandoned', agent=AGENT, task_id=req.task_id, data={'worker': assignee})
+                return None
             except WorkerUnavailable as e:
                 record('a2a.worker_unavailable', agent=AGENT, task_id=req.task_id,
                        data={'worker': assignee, 'attempt': attempts, 'error': str(e)[:300]})
@@ -91,6 +110,15 @@ class Coordinator:
                 self.store.give_up(req.task_id, 'protocol_error', 'worker answered with a different idempotency_key')
                 return None
             result.task_id = req.task_id   # a duplicate reply may carry an older run's task_id
+            if (result.status == TaskStatus.FAILED and result.error and result.error.retryable
+                    and attempts < self.max_attempts):
+                # e.g. game server error / timeout: re-send the SAME task (same key). The worker kept the key
+                # 'running' with its checkpoint, so it reconciles with the game instead of repeating effects.
+                record('coordinator.retry_retryable', agent=AGENT, task_id=req.task_id,
+                       data={'attempt': attempts, 'error': result.error.model_dump()})
+                print(f'  !! {result.error.code} (retryable) - re-sending the same task')
+                await asyncio.sleep(self.retry_wait * attempts)
+                continue
             self.store.set_a2a_task_id(req.task_id, a2a_id)
             self.store.record_result(result)
             record('a2a.result_received', agent=AGENT, task_id=req.task_id,
@@ -114,6 +142,11 @@ class Coordinator:
 
     # -------------------------------------------------------------- planning
     async def next_task(self, pilot: str) -> TaskRequest | None:
+        if pilot in self.force_observe:
+            self.force_observe.discard(pilot)
+            why = 'Planned an intent that had already run, so the stored state is stale; refreshing first.'
+            self.store.record_decision('rule', why)
+            return observe_task(pilot, why)
         age = self.store.state_age_seconds(pilot)
         if age is None or age > self.stale_after:
             why = ('No observation of this pilot yet.' if age is None
@@ -164,8 +197,9 @@ class Coordinator:
 
 def main() -> None:
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    load_env()
     ap = argparse.ArgumentParser()
-    ap.add_argument('--pilot', action='append', required=True, help='repeat for each pilot')
+    ap.add_argument('--pilot', action='append', help='repeat for each pilot (default: PILOT_n_USERNAME in .env)')
     ap.add_argument('--mining-url', default='http://127.0.0.1:9101')
     ap.add_argument('--trading-url', default=None)
     ap.add_argument('--db', default='logs/coordinator.sqlite3')
@@ -178,11 +212,15 @@ def main() -> None:
     ap.add_argument('--budget-db', default='logs/budget.sqlite3',
                     help='shared LLM budget ledger; use a separate file for assessed runs')
     a = ap.parse_args()
+    a.pilot = a.pilot or pilots_from_env()
+    if not a.pilot:
+        ap.error('no pilots: pass --pilot or set PILOT_1_USERNAME in .env')
 
     workers = {'mining': WorkerClient(a.mining_url, 'mining')}
     if a.trading_url:
         workers['trading'] = WorkerClient(a.trading_url, 'trading')
-    planner = LLMPlanner(budget_db=a.budget_db) if a.planner == 'llm' else RulePlanner()
+    rule = RulePlanner(trading='trading' in workers)   # no trading worker -> no selling/market tasks
+    planner = LLMPlanner(rule=rule, budget_db=a.budget_db) if a.planner == 'llm' else rule
     store = Store(a.db)
     try:
         asyncio.run(Coordinator(store, planner, workers, a.pilot, a.max_tasks, a.stale_after,
