@@ -4,9 +4,12 @@ from pathlib import Path
 from scripts.self_test import main as smoke
 
 ROOT = Path(__file__).resolve().parents[1]
+SKIP_DIRS = {'.venv', 'venv', 'env', '.git', '__pycache__'}
 
 def main():
-    py_files = sorted(ROOT.rglob('*.py'))
+    # Only parse project sources; third-party packages in the venv are not ours to check.
+    py_files = sorted(p for p in ROOT.rglob('*.py')
+                      if not SKIP_DIRS.intersection(p.relative_to(ROOT).parts))
     for path in py_files:
         ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
     print(f'[PASS] Parsed {len(py_files)} Python source files')

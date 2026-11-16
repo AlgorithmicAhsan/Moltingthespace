@@ -1,6 +1,10 @@
 """Discover SpaceMolt MCP v2 tool names and schemas (no credentials or mutations)."""
 import asyncio
+import sys
 from mcp import ClientSession
+
+# Tool descriptions contain non-cp1252 characters (e.g. arrows); avoid UnicodeEncodeError on Windows consoles.
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 from mcp.client.streamable_http import streamable_http_client
 
 async def main():

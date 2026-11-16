@@ -1,0 +1,142 @@
+# Moltingthespace — SpaceMolt Multi-Agent System
+
+Group project for the FAST-NUCES Agentic AI SpaceMolt assignment. **Due Friday 2026-11-20.**
+The instructor's starter guide is in [README_START_HERE.md](README_START_HERE.md); this file is **our** status page.
+The day-by-day task list is in [TODO.md](TODO.md) — tick items there when you finish them.
+
+---
+
+## Current status (updated 2026-11-17)
+
+| Area | State |
+|---|---|
+| Environment (`.venv`, pinned requirements) | ✅ working |
+| Starter checks: `verify_local`, `preflight`, MCP discovery, A2A demo | ✅ all pass |
+| Practice pilot registered (password in Windows Credential Manager) | ✅ |
+| **Our MCP client** — `mas/mcp_client.py` | ✅ logs in, validates calls, re-logs-in on expiry, logs with secrets masked |
+| First real game actions over MCP (accept mission, undock, travel, mine) | ✅ confirmed by the game |
+| Coordinator, A2A task handoff, LLM planner, SQLite memory | ⬜ not started |
+| Mining / trading workers | ⬜ not started |
+| Scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` | ⬜ register only once the full loop works |
+
+---
+
+## Setup (Windows CMD)
+
+```cmd
+cd /d <path-to-repo>
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt
+python -m scripts.verify_local
+```
+
+### Your own practice pilot
+Each of us uses **our own** practice pilot for testing — never the scored pilots.
+
+```cmd
+python examples\pilot_setup.py register --username <your-practice-name> --empire nebula
+python examples\pilot_setup.py status --username <your-practice-name>
+```
+Replace `<your-practice-name>` completely, **including the `< >`** (CMD treats `<` / `>` as file redirection).
+The password is stored in Windows Credential Manager; our code reads it from there. Never put it in a file.
+
+### Groq key (LLM)
+Set it in your terminal only, never in a file that gets committed:
+```cmd
+set /p GROQ_API_KEY=Enter key:
+python -m examples.groq_plan
+```
+
+---
+
+## Running what exists so far
+
+```cmd
+:: Read-only look at your pilot's situation (no state changes).
+:: Saves raw replies to logs\explore\
+python -m mas.explore --pilot <your-practice-name>
+```
+
+---
+
+## Code layout
+
+```
+mas/                    ← OUR code
+  mcp_client.py         shared authenticated MCP client (used by every agent)
+  explore.py            read-only exploration script
+examples/, scripts/,    ← instructor starter (only two small bug fixes, below)
+templates/
+logs/                   ← runtime output, NOT committed (events, DBs, raw game replies)
+TODO.md                 ← day-by-day task list
+```
+
+### Using the MCP client
+```python
+from mas.mcp_client import SpaceMoltMCP, GameError
+
+async with SpaceMoltMCP(agent='mining') as mcp:
+    await mcp.login(username)                       # password comes from Credential Manager
+    status = await mcp.call('spacemolt', 'get_status')
+    await mcp.call('spacemolt', 'travel', id='commerce_fields', task_id='T-001')
+```
+- Every call is checked against the game's tool schema **before** it is sent (wrong parameter name/type → `ValidationError`).
+- Game rejections raise `GameError` with `.code` and `.message`.
+- Expired session → logs in again once and retries.
+- Every call is logged to `logs/events.jsonl` with `password`, `session_id`, `token` masked.
+
+### Changes we made to the starter (and why)
+| File | Change | Why |
+|---|---|---|
+| `scripts/verify_local.py` | Skip `.venv`, `.git`, caches when parsing `.py` files | It parsed third-party packages in `.venv`; one starts with a BOM character and crashed the check. |
+| `examples/mcp_discover.py` | Print as UTF-8 | Game tool descriptions contain characters like `↔` that crash the Windows console (`UnicodeEncodeError`). |
+
+---
+
+## What we've learned about the game
+
+**How the API behaves**
+- 1 tick = **10 seconds**; most actions are limited to one per tick.
+- State-changing actions **block until done** and return structured data (undock ≈ 9 s, travel within a system ≈ 40 s, mine ≈ 10 s).
+- Query actions (`get_status`, `get_system`, `get_missions`, …) return **text tables**, not JSON → agents must parse text.
+- MCP login replies in plain text (`Session ID: …`); the client handles this.
+
+**Economy — missions beat selling ore**
+- Selling raw ore on the market pays almost nothing (iron ≈ 4 cr, copper ≈ 6 cr, and no buyers for either at Grand Exchange).
+- Starter missions at Grand Exchange (Haven) pay well, at difficulty 1:
+
+| Mission | Task | Reward |
+|---|---|---|
+| `iron_supply_run` | mine 30 iron ore | 1,500 cr |
+| `first_cargo` | mine 15 copper ore | 1,000 cr |
+| `copper_requisition` | copper delivery | 1,800 cr |
+| `market_participation_selling` | sell 10 units on the exchange (a buyer must fill it) | 1,000 cr |
+
+  → A few of these together cover the grading targets (≥ 2,000 cr earned, ≥ 30 ore, 1 genuine sale) with very little spending.
+
+**⚠️ The Haven belt (`commerce_fields`) is almost mined out**
+- Each mine cycle yields **1 unit** of a *randomly chosen* deposit (iron, copper, nickel, silicon, trade crystal).
+- Only ~8–10 units of iron and copper are left; in a test, only 1 of 4 cycles hit iron.
+- **Next step:** check belts in neighbouring systems (`market_prime` 407 GU, `traders_rest` 514 GU) for richer deposits. A jump there also counts toward "Systems Explored ≥ 2".
+
+---
+
+## Work split
+
+| | Owns |
+|---|---|
+| **A — coordinator side** | coordinator service, LLM planner + budget limits, SQLite task store, restart recovery, missing-worker handling, baseline |
+| **B — game side** | MCP client, mining worker, trading worker, ship safety checks |
+| **Both** | task/result message formats, SQLite schema, logging, live runs, report |
+
+Agree on the **task/result message formats and SQLite schema first** — that is the only place the two halves meet.
+
+---
+
+## Rules we follow
+
+- **Never commit secrets**: Groq key, pilot passwords, registration codes, session IDs. `.env` and `logs/` are git-ignored.
+- **Practice on practice pilots.** Scored pilots must be fresh; their stats are lifetime counters.
+- **Don't invent game results.** If an action fails, log it, re-read game state, and stop unsafe retries.
+- If you change starter code, write down **what and why** in the table above.
