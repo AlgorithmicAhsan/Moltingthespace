@@ -3,9 +3,10 @@
 **Group ID:** TeamSpirit · **Scored pilots (nebula):** `TeamSpirit-P1-A` (https://spacemolt.com/player/TeamSpirit-P1-A),
 `TeamSpirit-P2-A` (https://spacemolt.com/player/TeamSpirit-P2-A) · group ID chosen by the group as the instructor allowed.
 
-> Draft. Sections marked **[fill after assessed runs]** need Thursday's numbers from
-> `python -m scripts.run_summary --db logs\coordinator.sqlite3 --db logs\baseline.sqlite3`,
-> `python -m scripts.budget`, `python -m scripts.runtime status` and the two public profile pages.
+**Result in one line:** one 56-minute assessed run, 9 LLM requests, every competition target met on both live profiles
+(**25/25**: ≈ 8,000 cr earned, 208 ore, 2 trades, 2 systems, 0 spent, 12 distance).
+Numbers come from the public profiles, `python -m scripts.run_summary --db logs\coordinator.sqlite3 --db logs\baseline.sqlite3`,
+`python -m scripts.budget` and `python -m scripts.runtime status`; cleaned logs are in `submission/logs/`.
 
 ## 1. Goal and grading targets
 Two fresh `nebula` pilots, summed public profile stats: earned ≥ 2,000 cr, ore mined ≥ 30, ≥ 1 trade (or exchange
@@ -112,14 +113,45 @@ same time; the MAS switched goals (park → sell mission → exploration) and ea
 - Offline: 40+ assertions over parsers (real captured replies), workers vs. a fake game (duplicate-sale guard incl. a
   reply lost after the sale), full coordinator loop incl. restart.
 
-## 5. Baseline comparison **[fill numbers]**
-`mas/baseline.py`: a single agent in one process — the same rule planner and game code, but no A2A services, no LLM,
-no worker separation, one attempt per task. Expected and partly observed differences:
-- **Adaptivity**: the baseline keeps retrying a stalled mission until the pilot is paused; the MAS parks it and
-  switches (seen live).
-- **Fault isolation**: a crashed worker in the MAS is retried/resumed while the coordinator keeps its memory; the
-  baseline stops entirely.
-- **Cost**: the baseline uses 0 LLM requests; the MAS used ~3 requests (~1.7k tokens) per hour of play in development.
+## 5. Baseline comparison
+`mas/baseline.py`: **one agent in one process** — the deterministic rule planner drives the same game code
+in-process: no A2A services, no LLM, no worker separation, one attempt per task. It ran on practice pilot `jeyron1`
+(not a scored pilot) right after the assessed run, in a similar time window, under the same market.
+
+| Metric | MAS (assessed, 2 pilots) | Baseline (1 pilot) |
+|---|---|---|
+| Wall time | 56.3 min | 47.6 min |
+| Credits earned | ≈ 8,000 (profiles) → **≈ 4,000 per pilot** | **3,753** (250 → 4,003: sales 2,753 + 1 mission 1,000) |
+| Missions turned in | 2 (iron 1,500, copper 1,800) | 1 (market_participation_selling 1,000) |
+| Exchange sales | 2 sales (4,624 + 50 cr); 3 refused for lack of bids ≥ floor | 5 sales (2,753 cr) |
+| Ore mined | 208 (profiles) | 118 |
+| Systems / distance | 2 / **12** (one system each; no jump needed) | 2 / one Haven ↔ Market Prime round trip (~830) |
+| LLM requests / tokens | 9 / 5,625 | 0 / 0 |
+| Game actions (task results) | ~254 | 191 |
+| **How it ended** | stopped by us once both profiles met every target | **paused itself after 3 consecutive failures** |
+
+**What the comparison shows**
+- **Earning per pilot was about the same (~4,000 vs 3,753).** In this market the money comes from selling trade
+  crystals while buy orders exist, and both systems use the same cash-in rule (sell into bids ≥ 20 cr, never below
+  80 % of the best bid). The baseline happened to meet steady crystal bids at 11:03–11:11 and sold four times.
+- **The difference is adaptivity.** At 11:42 the baseline's hold was full (110/110) while its fixed plan wanted 30 iron
+  (7/30) and nobody was buying: it re-sent the same mining task, got `cargo_full` three times and paused — the
+  pilot was idle for the rest of the window. The MAS hit the same situation (P2 at 109/110 with no buyers): the
+  LLM chose `market_participation_selling`, which needs only *some* bid, and the pilot kept making progress. Earlier
+  the LLM **parked** a stalled copper mission instead of retrying it; that mission later completed by itself and paid
+  1,800 cr. The rule baseline has no park and no "choose a different mission" step.
+- **Mission choice:** the LLM went for `copper_requisition` (1,800 cr) and `iron_supply_run` (1,500 cr); the baseline's
+  fixed order starts with the 1,000 cr selling mission.
+- **Distance:** the baseline made its exploration jump (it explores by default); the MAS kept both scored pilots in
+  Haven, because the profiles sum "systems explored" — 12 distance instead of ~830.
+- **Fault tolerance:** in the MAS a worker or the coordinator can be restarted while the other processes keep their
+  state — demonstrated live (§6). The baseline is a single process: a crash stops everything.
+- **Cost:** the MAS spent 9 LLM requests (≈ 1 per 6 minutes); the baseline none.
+
+**Caveats (honest limits of this comparison):** different pilots (the baseline pilot was not fresh: it held
+4 units of cargo and an expired mission from development), slightly different windows of the same market, and one
+pilot vs two. Market availability of crystal bids dominated income in both runs, so the clearest difference is in
+behaviour under a stall, not in raw credits.
 
 ## 6. Failures we hit and how the system handled them
 | Live failure | Handling |

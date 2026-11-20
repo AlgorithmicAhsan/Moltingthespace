@@ -52,7 +52,7 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [x] Assessed session recorded: 2026-11-20 10:06:28 -> 11:02:48 UTC = **56.3 / 480 min** (`scripts.runtime`)
 - [x] Profiles checked: earned ~8.0K, ore 208, trades 2, systems 2, spent 0, distance 12 -> **25/25** (docs/REPORT.md section 4)
 - [x] **A:** Single-agent baseline: build it — `mas/baseline.py` (+ `scripts/run_summary.py` for the comparison)
-- [ ] **A:** Baseline run on practice pilot `jeyron1` (same ~55 min window) - running; fill REPORT section 5
+- [x] **A:** Baseline on practice pilot `jeyron1` (47.6 min): 3,753 cr earned, 118 ore, 5 sales; paused itself on a full hold (REPORT section 5)
 - [x] **A:** Dev baseline run on Sobi-Practice-1 (55 ore, 0 cr earned in the same time; see docs/REPORT.md)
 - [x] Live fix during the assessed run: pilot starvation (observe used up the turn) - commit `93c434c`; coordinator restart = live recovery drill
 - [x] **B:** Live fixes so far: HTTP 429 → one pooled MCP session per pilot; `25/25 [DONE]` progress parsing; server errors on `get_system`/`mine`; stale state after a confirmed turn-in; A2A "still WORKING" replies
@@ -62,8 +62,8 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 ## Fri 11-20 — Submission
 - [x] README with exact Windows commands and safe key setup
 - [x] Architecture diagram: agents, A2A tasks, MCP calls, memory - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) + PNG `docs/architecture.png`
-- [ ] Report [docs/REPORT.md](docs/REPORT.md): assessed numbers, LLM usage, live failures done - baseline comparison (section 5) after the baseline run
-- [x] Cleaned event logs + LLM usage summary (check that no secrets appear) — `python -m scripts.clean_logs --since <assessed start>` (`--since` is required: early dev/test events are in `logs\events.jsonl`)
+- [x] Report [docs/REPORT.md](docs/REPORT.md): assessed results, LLM decisions, baseline comparison, live failures, LLM usage
+- [x] Cleaned logs + LLM usage: `submission/logs/` (3,543 events since the assessed start; Groq key + 3 pilot passwords checked, none found)
 - [x] Step-by-step run guide — [USAGE.md](USAGE.md)
 - [x] Public profile URLs + sale evidence in REPORT section 4
 - [ ] **A (Ahsan):** "Use of AI coding assistants" disclosure in docs/REPORT.md (FAQ: assistants allowed *with disclosure*)
