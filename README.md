@@ -189,6 +189,7 @@ default timeout 400 s because jumps block for over a minute.
 | `scripts/verify_local.py` | Skip `.venv`, `.git`, caches when parsing `.py` files | It parsed third-party packages; one has a BOM and crashed the check. |
 | `examples/mcp_discover.py` | Print as UTF-8 | Tool descriptions contain `↔` etc. → `UnicodeEncodeError` on Windows. |
 | `scripts/evidence.py` | `record()` honours `MAS_EVENTS_PATH` (default unchanged) | Offline tests write their events to a temp file instead of the real run log. |
+| `requirements.txt` | Ranges (`a2a-sdk>=1.0,<2.0`, …) pinned to the exact tested versions; starter ranges kept as comments | The submission requires a **pinned** `requirements.txt`; ranges could install untested versions. |
 
 ---
 

@@ -66,5 +66,6 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [x] Cleaned event logs + LLM usage summary (check that no secrets appear) — `python -m scripts.clean_logs --since <assessed start>` (`--since` is required: early dev/test events are in `logs\events.jsonl`)
 - [x] Step-by-step run guide — [USAGE.md](USAGE.md)
 - [x] Public profile URLs + sale evidence in REPORT section 4
+- [ ] **A (Ahsan):** "Use of AI coding assistants" disclosure in docs/REPORT.md (FAQ: assistants allowed *with disclosure*)
 - [ ] Each member rehearses explaining the **other** member's modules
 - [x] Build the submission ZIP — `python -m scripts.build_zip --group TeamSpirit` (secret-scanned); rebuild after the assessed runs
