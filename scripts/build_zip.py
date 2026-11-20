@@ -23,8 +23,10 @@ EXCLUDE_SUFFIX = {'.sqlite3', '.db', '.sqlite', '.pdf', '.pyc', '.log'}
 
 
 def tracked_files() -> list[Path]:
+    # Committed files only (no --others): untracked files such as private notes must never be packed.
+    # Commit anything that belongs in the submission before building.
     try:
-        out = subprocess.run(['git', 'ls-files', '--cached', '--others', '--exclude-standard'], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        out = subprocess.run(['git', 'ls-files', '--cached'], cwd=ROOT, capture_output=True, text=True, check=True).stdout
         files = [ROOT / f for f in out.splitlines()]
     except (OSError, subprocess.CalledProcessError):
         files = [p for p in ROOT.rglob('*') if p.is_file()]
@@ -32,7 +34,10 @@ def tracked_files() -> list[Path]:
     keep = []
     for p in files:
         rel = p.relative_to(ROOT)
-        if p.name == '.env' or EXCLUDE_PARTS.intersection(rel.parts) or p.suffix in EXCLUDE_SUFFIX or not p.exists():
+        hits = EXCLUDE_PARTS.intersection(rel.parts)
+        if rel.parts[0] == 'submission':
+            hits.discard('logs')   # submission/logs/ = the cleaned logs, a required deliverable (raw logs/ stays out)
+        if p.name == '.env' or hits or p.suffix in EXCLUDE_SUFFIX or not p.exists():
             continue
         keep.append(p)
     return sorted(set(keep))
