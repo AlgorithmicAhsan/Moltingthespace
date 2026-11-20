@@ -1,4 +1,7 @@
-# Report — Moltingthespace SpaceMolt MAS (Group Gxx)
+# Report — Moltingthespace SpaceMolt MAS (Group TeamSpirit)
+
+**Group ID:** TeamSpirit · **Scored pilots (nebula):** `TeamSpirit-P1-A` (https://spacemolt.com/player/TeamSpirit-P1-A),
+`TeamSpirit-P2-A` (https://spacemolt.com/player/TeamSpirit-P2-A) · group ID chosen by the group as the instructor allowed.
 
 > Draft. Sections marked **[fill after assessed runs]** need Thursday's numbers from
 > `python -m scripts.run_summary --db logs\coordinator.sqlite3 --db logs\baseline.sqlite3`,

@@ -38,7 +38,7 @@ Passwords live **only** in Windows Credential Manager — never in `.env` or any
 | check a pilot logs in | `python examples\pilot_setup.py status --username <name>` |
 
 Replace `<name>` **including the `< >`**. Registration is permanent — never retry blindly.
-Practice on practice pilots; the scored pilots `AI26-Gxx-A/B` must stay fresh until the assessed runs.
+Practice on practice pilots; the scored pilots `TeamSpirit-P1-A` / `TeamSpirit-P2-A` must stay fresh until the assessed runs.
 
 ### Check everything works (no game actions)
 ```cmd
@@ -103,7 +103,7 @@ python -m scripts.runtime start                 :: starts the 8 h clock
 
 :: terminals 1 and 2: the two workers as in section 2
 :: terminal 3:
-python -m mas.coordinator --pilot AI26-Gxx-A --pilot AI26-Gxx-B --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102 --explore first --max-tasks 80
+python -m mas.coordinator --pilot TeamSpirit-P1-A --pilot TeamSpirit-P2-A --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102 --explore first --max-tasks 80
 
 python -m scripts.runtime stop                  :: ALWAYS stop the clock when you stop playing
 python -m scripts.runtime status                :: minutes used / left
@@ -151,12 +151,12 @@ the game after any crash.
 
 ```cmd
 python -m scripts.clean_logs --since <first assessed start, e.g. 2026-11-19T08:00>
-python -m scripts.build_zip --group Gxx
+python -m scripts.build_zip --group TeamSpirit
 ```
 - `clean_logs` writes `submission\logs\` (events, LLM usage for both ledgers, run summary) and **deletes its output**
   if it finds the Groq key, a stored pilot password or a secret-looking string. `--since` is required — the early
   development/test events are in the same log.
-- `build_zip` writes `dist\Moltingthespace_Gxx.zip` from the repo files + `submission\`; it never includes `.env`,
+- `build_zip` writes `dist\Moltingthespace_TeamSpirit.zip` from the repo files + `submission\`; it never includes `.env`,
   `logs\`, databases or `.venv`, and refuses to build if a secret is found. Add `--pilot <name>` for any extra pilot
   whose password should be checked.
 

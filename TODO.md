@@ -12,7 +12,7 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [x] Read-only exploration `mas/explore.py`; findings written up in README.md
 - [x] First state-changing actions confirmed by the game: accept mission, undock, travel, mine
 - [x] Partner: set up `.venv` and register your own practice pilot (Sobi-Practice-1 / -2; `.env` loader `mas/env.py`)
-- [ ] Fill in group number everywhere `Gxx` appears (README, docs/REPORT.md, `--group` for build_zip)
+- [x] Group ID **TeamSpirit** (instructor: groups choose their own ID) filled in README, REPORT, USAGE, build_zip
 - [x] Groq key works (`python -m examples.groq_plan` → 1 request, 205 tokens recorded)
 - [x] Track assessed-run LLM usage separately from development usage (dev runs: `--budget-db logs\budget_dev.sqlite3 --db logs\coordinator_dev.sqlite3`; `scripts/clean_logs.py` reports both ledgers)
 - [x] Find a richer asteroid belt than Haven's `commerce_fields` — checked Gold Run mineral fields (worse) and Market Prime (no belt). Finding: Haven's belt **regenerates**; mining *any* ore there gave 33 units in one task. Trade crystals (bid 166–299 cr) make cash-in the best earner.
@@ -48,7 +48,7 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [x] **Both:** Test killing and restarting each process mid-task (coordinator + mining worker killed live; resumed with the same key)
 
 ## Thu 11-19 — Assessed runs
-- [x] Scored pilots registered: `TeamSpirit-P1-A` / `TeamSpirit-P2-A` (nebula; names approved by the team instead of AI26-Gxx-A/B)
+- [x] Scored pilots registered: `TeamSpirit-P1-A` / `TeamSpirit-P2-A` (nebula; group ID TeamSpirit chosen by the group, as the instructor allowed)
 - [x] Assessed session recorded: 2026-11-20 10:06:28 -> 11:02:48 UTC = **56.3 / 480 min** (`scripts.runtime`)
 - [x] Profiles checked: earned ~8.0K, ore 208, trades 2, systems 2, spent 0, distance 12 -> **25/25** (docs/REPORT.md section 4)
 - [x] **A:** Single-agent baseline: build it — `mas/baseline.py` (+ `scripts/run_summary.py` for the comparison)
@@ -67,4 +67,4 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [x] Step-by-step run guide — [USAGE.md](USAGE.md)
 - [x] Public profile URLs + sale evidence in REPORT section 4
 - [ ] Each member rehearses explaining the **other** member's modules
-- [x] Build the submission ZIP — `python -m scripts.build_zip --group Gxx` (secret-scanned); rebuild after the assessed runs
+- [x] Build the submission ZIP — `python -m scripts.build_zip --group TeamSpirit` (secret-scanned); rebuild after the assessed runs

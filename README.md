@@ -1,13 +1,20 @@
 # Moltingthespace — SpaceMolt Multi-Agent System
 
 Group project for the FAST-NUCES Agentic AI SpaceMolt assignment. **Due Friday 2026-11-20.**
+
+| Group ID | Scored pilot 1 | Scored pilot 2 | Empire |
+|---|---|---|---|
+| **TeamSpirit** | [`TeamSpirit-P1-A`](https://spacemolt.com/player/TeamSpirit-P1-A) | [`TeamSpirit-P2-A`](https://spacemolt.com/player/TeamSpirit-P2-A) | nebula |
+
+(Group ID chosen by the group, as the instructor allowed; both pilot usernames carry it.)
+
 The instructor's starter guide is in [README_START_HERE.md](README_START_HERE.md); this file is **our** status page.
-Day-by-day task list: [TODO.md](TODO.md). **How to run: [USAGE.md](USAGE.md).** Architecture diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-Report draft: [docs/REPORT.md](docs/REPORT.md).
+Day-by-day task list: [TODO.md](TODO.md). **How to run: [USAGE.md](USAGE.md).** Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+([PNG](docs/architecture.png)). **Report: [docs/REPORT.md](docs/REPORT.md).**
 
 ---
 
-## Current status (updated 2026-11-17)
+## Current status (updated 2026-11-20)
 
 | Area | State |
 |---|---|
@@ -20,10 +27,10 @@ Report draft: [docs/REPORT.md](docs/REPORT.md).
 | **Trading worker** `mas/trading_worker.py` — scan market / sell / travel | ✅ offline; live sale confirmed by probe |
 | Worker idempotency + duplicate-sale guard `mas/idempotency.py` | ✅ incl. crash after the sale |
 | Ship safety checks `mas/safety.py` (allow-list = no combat, fuel, hull, cargo, pirates) | ✅ |
-| Single-agent baseline `mas/baseline.py` + comparison `scripts/run_summary.py` | ✅ built — run it on Thursday |
+| Single-agent baseline `mas/baseline.py` + comparison `scripts/run_summary.py` | ✅ run on practice pilot `jeyron1` (REPORT §5) |
 | Kill/restart of coordinator **and** worker mid-task (live) | ✅ resumed with the same key, no double run |
 | Cleaned logs + LLM usage + secret check `scripts/clean_logs.py`; ZIP `scripts/build_zip.py` | ✅ |
-| Scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` | ⬜ register only now that the loop works (needs dashboard codes) |
+| **Assessed run** on `TeamSpirit-P1-A` / `TeamSpirit-P2-A` (2026-11-20, 56 min, 9 LLM requests) | ✅ profiles: earned ≈ 8.0K, ore 208, trades 2, systems 2, spent 0, distance 12 → **25/25** |
 
 ---
 
@@ -95,7 +102,7 @@ opened a new session per task. Avoid running probes/explore against a pilot whil
 ### Assessed runs (Thursday)
 ```cmd
 python -m scripts.runtime start                         :: 8 h cap is tracked here
-python -m mas.coordinator --pilot AI26-Gxx-A --pilot AI26-Gxx-B --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102
+python -m mas.coordinator --pilot TeamSpirit-P1-A --pilot TeamSpirit-P2-A --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102 --explore first --max-tasks 80
 python -m scripts.runtime stop
 python -m scripts.budget                                :: assessed LLM usage
 python -m scripts.run_summary --db logs\coordinator.sqlite3
@@ -133,7 +140,7 @@ python -m tests.test_llm_planner
 ### Submission
 ```cmd
 python -m scripts.clean_logs --since 2026-11-19     :: -> submission\logs\ (events, LLM usage, run summary); refuses on secrets
-python -m scripts.build_zip --group Gxx              :: -> dist\Moltingthespace_Gxx.zip (secret-scanned; no .env/logs/DBs)
+python -m scripts.build_zip --group TeamSpirit       :: -> dist\Moltingthespace_TeamSpirit.zip (secret-scanned; no .env/logs/DBs)
 ```
 
 ---

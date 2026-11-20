@@ -42,7 +42,7 @@ def main() -> None:
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     load_env()
     ap = argparse.ArgumentParser()
-    ap.add_argument('--group', default='Gxx', help='group id for the file name, e.g. G07')
+    ap.add_argument('--group', default='TeamSpirit', help='group id for the file name')
     ap.add_argument('--pilot', action='append', default=[], help='extra pilots whose passwords must not appear')
     a = ap.parse_args()
     secrets = known_secrets(a.pilot + pilots_from_env())
