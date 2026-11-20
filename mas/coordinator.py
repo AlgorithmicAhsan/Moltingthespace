@@ -211,6 +211,10 @@ def main() -> None:
                     help='llm = Groq decides at decision points (rule fallback); rule = deterministic baseline')
     ap.add_argument('--budget-db', default='logs/budget.sqlite3',
                     help='shared LLM budget ledger; use a separate file for assessed runs')
+    ap.add_argument('--explore', choices=('all', 'first', 'none'), default='all',
+                    help='which pilots make the one exploration jump. Use "first" for the scored pair: '
+                         'systems explored and distance are summed over both pilots, and one round trip '
+                         '(~830) fits the 1,500 distance cap while two do not')
     a = ap.parse_args()
     a.pilot = a.pilot or pilots_from_env()
     if not a.pilot:
@@ -219,7 +223,9 @@ def main() -> None:
     workers = {'mining': WorkerClient(a.mining_url, 'mining')}
     if a.trading_url:
         workers['trading'] = WorkerClient(a.trading_url, 'trading')
-    rule = RulePlanner(trading='trading' in workers)   # no trading worker -> no selling/market tasks
+    explore = {'all': True, 'none': False, 'first': {a.pilot[0]}}[a.explore]
+    # no trading worker -> no selling/market/travel tasks
+    rule = RulePlanner(trading='trading' in workers, explore=explore)
     planner = LLMPlanner(rule=rule, budget_db=a.budget_db) if a.planner == 'llm' else rule
     store = Store(a.db)
     try:

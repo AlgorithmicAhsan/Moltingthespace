@@ -68,7 +68,9 @@ class RulePlanner:
     name = 'rule'
 
     def __init__(self, plan: list[dict] | None = None, constraints: Constraints | None = None,
-                 trading: bool = True, explore: bool = True):
+                 trading: bool = True, explore: bool | set[str] = True):
+        # explore: True = every pilot makes the one trip, False = none, a set = only those pilots.
+        # Distance is summed over both pilots (graded <= 1,500): one round trip is ~830, two would exceed it.
         # trading=False: no trading worker is running, so 'sell' missions and market tasks are skipped.
         self.trading, self.explore = trading, explore
         self.plan = [m for m in (plan or MISSION_PLAN) if trading or m.get('kind') != 'sell']
@@ -185,7 +187,8 @@ class RulePlanner:
         """One trip to a neighbouring system's station, once per pilot, if we have only seen one system."""
         visited = store.visited_systems(pilot)
         key = f"{pilot}:explore:{EXPLORE_TARGET['system']}"
-        if not (self.explore and self.trading) or len(visited) >= 2 or store.count_keys(key):
+        may_explore = pilot in self.explore if isinstance(self.explore, set) else self.explore
+        if not (may_explore and self.trading) or len(visited) >= 2 or store.count_keys(key):
             return None
         why = (f"Only {len(visited)} system visited ({', '.join(visited) or '-'}); one 1-jump trip to "
                f"{EXPLORE_TARGET['system']} counts toward 'systems explored >= 2'.")

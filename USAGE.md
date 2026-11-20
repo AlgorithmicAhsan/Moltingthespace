@@ -103,7 +103,7 @@ python -m scripts.runtime start                 :: starts the 8 h clock
 
 :: terminals 1 and 2: the two workers as in section 2
 :: terminal 3:
-python -m mas.coordinator --pilot AI26-Gxx-A --pilot AI26-Gxx-B --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102
+python -m mas.coordinator --pilot AI26-Gxx-A --pilot AI26-Gxx-B --mining-url http://127.0.0.1:9101 --trading-url http://127.0.0.1:9102 --explore first --max-tasks 80
 
 python -m scripts.runtime stop                  :: ALWAYS stop the clock when you stop playing
 python -m scripts.runtime status                :: minutes used / left
@@ -111,6 +111,11 @@ python -m scripts.budget                        :: assessed LLM requests / token
 python -m scripts.run_summary --db logs\coordinator.sqlite3
 ```
 Note the UTC time of the first `runtime start` — `clean_logs` needs it as `--since`.
+
+**Why `--explore first`:** profile counters are summed over both pilots. A practice pilot showed one Haven →
+Market Prime jump as **419 distance** and **2 systems explored**. One pilot's round trip (~830) fits the 1,500 cap;
+two round trips (~1,660) would drop the distance score from 3 to 1. Systems explored only needs ≥ 2 combined.
+**Why `--max-tasks 80`:** the default 20 is shared by both pilots; the practice pilot needed ~1 h for 2.8K cr.
 
 Check progress on both public profiles against the targets:
 earned ≥ 2,000 · ore ≥ 30 · ≥ 1 trade/exchange sale · ≥ 2 systems · spent ≤ 1,500 · distance ≤ 1,500 AU.
