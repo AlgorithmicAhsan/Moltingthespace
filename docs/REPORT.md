@@ -40,21 +40,54 @@ The LLM saw these trade-offs live: it first chose `copper_requisition` (largest 
 tasks it chose **park** ("keep mission active and switch to a new mission") and the planner moved to cashing in
 cargo — the behaviour the rule baseline cannot produce (it retries the same mission until the pilot is paused).
 
-## 4. Results **[fill after assessed runs]**
-| Metric (sum of both pilots) | Target | MAS | Baseline |
-|---|---|---|---|
-| Credits earned | ≥ 2,000 | | |
-| Ore mined | ≥ 30 | | |
-| Trades / exchange sales | ≥ 1 | | |
-| Systems explored | ≥ 2 | | |
-| Credits spent | ≤ 1,500 | | |
-| Distance | ≤ 1,500 AU | | |
-| Game actions (from TaskResults) | – | | |
-| LLM requests / tokens (assessed ledger) | ≤ 300 / 250k | | 0 / 0 |
-| Assessed runtime | ≤ 8 h | | |
+## 4. Results (assessed run, 2026-11-20)
+One assessed session, **10:06:28 → 11:02:48 UTC (56.3 min of the 8 h cap)**, both scored pilots driven by the
+coordinator + both A2A workers. Numbers are from the **public profile Service Records** (what the TA grades), read
+right after the run:
 
-Profile URLs: `https://spacemolt.com/...` (A), `https://spacemolt.com/...` (B). Exchange-sale evidence: task ids + game
-confirmations from `submission/logs/run_summary.json`.
+| Platform statistic | Target | TeamSpirit-P1-A | TeamSpirit-P2-A | **Combined** | Marks |
+|---|---|---|---|---|---|
+| Credits earned | ≥ 2,000 | 6.4K | 1.6K | **≈ 8,000** | 8 / 8 |
+| Ore mined | ≥ 30 | 99 | 109 | **208** | 4 / 4 |
+| Trades completed | ≥ 1 | 1 | 1 | **2** | 4 / 4 |
+| Systems explored | ≥ 2 | 1 | 1 | **2** | 3 / 3 |
+| Credits spent | ≤ 1,500 | 0 | 0 | **0** (nothing bought, no refuel) | 3 / 3 |
+| Distance traveled | ≤ 1,500 | 8 | 4 | **12** | 3 / 3 |
+| | | | | **Competition** | **25 / 25** |
+
+Productive gate met (earned ≥ 500, ore ≥ 10, ≥ 1 genuine sale). Systems explored is summed like the worked example in
+the assignment (§4.1: 1 + 1 = 2), so the planned exploration jump (`--explore first`) was not needed and the run was
+stopped as soon as both profiles showed every target — which kept distance at 12.
+
+Where the credits came from (game-confirmed, from the task results):
+
+| Source | Pilot | Credits | Game confirmation |
+|---|---|---|---|
+| `iron_supply_run` turn-in | P2 | +1,500 | "Turned in iron_supply_run at grand_exchange_station: +1500 cr" |
+| `copper_requisition` turn-in | P1 | +1,800 | "Turned in copper_requisition at grand_exchange_station: +1800 cr" |
+| Exchange sale: 17 trade crystals | P1 | +4,624 | "Sold 17 trade_crystal at grand_exchange_station for 4624 cr" (bids ≥ 217 cr only) |
+| Exchange sale: 5 silicon ore | P2 | +50 | "Sold 5 silicon_ore at grand_exchange_station for 50 cr" |
+
+Run statistics (coordinator DB + event log): 31 decisions (8 by the LLM, 23 routine/rule), 33 tasks
+(4 accept, 2 turn-in, 8 mine, 5 sell, 4 market scans, 8 observations), ~254 game actions, 1,922 logged events.
+**LLM (assessed ledger): 9 requests / 5,625 tokens** of 300 / 250,000.
+
+Profile URLs: `https://spacemolt.com/player/TeamSpirit-P1-A`, `https://spacemolt.com/player/TeamSpirit-P2-A`.
+Sale evidence: the `sell` task results with the game's confirmation text in `submission/logs/events_clean.jsonl`
+and `submission/logs/run_summary.json`.
+
+### What the LLM decided in the assessed run (verbatim rationale from the decisions table)
+| UTC | Pilot | Decision |
+|---|---|---|
+| 10:08 | P1 | chose `copper_requisition`: "Provides 25 ore and 1800 credits, moving toward the 2000-credit and 30-ore goals…" |
+| 10:08 | P2 | chose `iron_supply_run`: "Provides 30 ore and 1500 credits, meeting ore and credit goals…" |
+| 10:16 | P1 | recovery **park** (copper stalled): "Leave the copper mission active and take a new mission to earn credits…" → cash-in of trade crystals |
+| 10:24–10:51 | P2/P1 | recovery `retry_here` ×4 on the iron missions (each mining task stops at its 40-action limit) |
+| 10:43 | P1 | chose `iron_supply_run` |
+| 10:51 | P2 | chose `market_participation_selling`: "Completes the required market sale and boosts credits above 2000." |
+
+The parked copper mission later completed by itself (copper picked up while mining for iron) and was turned in for
+1,800 cr — the park decision cost nothing and freed P1 to sell its crystals while the bids were there.
 
 ### Development evidence so far (practice pilots, not graded)
 `python -m scripts.run_summary --db logs\coordinator_dev.sqlite3 --db logs\coordinator_dev2.sqlite3 --db logs\baseline_dev.sqlite3`:
@@ -99,11 +132,21 @@ no worker separation, one attempt per task. Expected and partly observed differe
 | Finished objectives end in ` [DONE]` (`25/25 [DONE]`) → progress parsed as unknown | parser accepts the suffix; regression test uses the captured line |
 | Turn-in confirmed but the re-read failed → stale state → planner re-planned the turn-in | confirmed effects applied locally; the duplicate guard refused the repeat and the coordinator now forces a fresh observation whenever it plans an intent that already ran |
 | Server error on a `mine` call (unknown outcome) | counted as an empty cycle — repeating `mine` is harmless, unlike a sale |
+| **Assessed run:** pilot starved — P1 only ever observed. Pilots take turns; P2's mining task (~7 min) made P1's state older than `--stale-after` (300 s) on every turn, and the refresh used up P1's turn | fixed live (commit `93c434c`): an `observe` no longer ends a pilot's turn — the real task is planned and sent right after it. Regression tests re-run before restarting |
+| **Assessed run:** coordinator restarted mid-task (to load that fix) while P2's mining task was running in the worker | `Recovering 1 unfinished task(s)`; same task id + key re-sent; worker: "joined the in-flight run; nothing executed twice" — the run finished and `iron_supply_run` reached 30/30. This is our live restart drill on a scored pilot |
+| **Assessed run:** trade-crystal bids (293 cr) vanished between the market scan and the sale (other players filled them) | sale refused before acting (`rejected`, "no buy orders … at ≥ 234 cr"), cargo kept; when bids returned (272 cr) the next cash-in sold 17 crystals for 4,624 cr and stopped when the bids ran out (`partial`) instead of selling lower |
+| **Assessed run:** MCP session setup / read errors from the game server (51 `mcp.error` events, mostly depleted mine cycles and server errors) | 6 session retries before any game action, 9 read-only query retries, 1 retryable task re-sent with the same key, 1 `worker.resume` — no task was lost or duplicated |
 
-## 7. LLM usage **[fill]**
-Assessed ledger: `python -m scripts.budget` (logs/budget.sqlite3). Development ledger kept separately
-(logs/budget_dev.sqlite3). Every decision (options shown, choice, reason, tokens) is in
-`submission/logs/llm_usage.json`.
+## 7. LLM usage
+| Ledger | Requests | Tokens (in + out) | Cap |
+|---|---|---|---|
+| **Assessed** (`logs/budget.sqlite3`, started empty for the run) | **9** | **5,625** | 300 / 250,000 |
+| Development (`logs/budget_dev.sqlite3`, separate) | see `submission/logs/llm_usage.json` | | – |
+
+About 625 tokens per decision; the 2-per-minute limit was enforced by `scripts/budget.py` (the planner waits for a
+slot instead of exceeding it). The 9 requests are 9 decisions: 4 mission choices and 5 recoveries (1 park,
+4 retry_here) — see §4. No request fell back to the rules (no invalid reply, API error or budget stop). Every decision — options shown, choice, reason, tokens — is in
+`submission/logs/llm_usage.json`. Assessed runtime used: **56.3 of 480 minutes** (`python -m scripts.runtime status`).
 
 ## 8. Limitations / next steps
 - Mission template ids are derived from mission titles (the game shows titles, not template ids, for active missions).

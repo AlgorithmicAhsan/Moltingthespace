@@ -2,6 +2,10 @@
 
 Three independent processes per run, talking A2A; only the workers touch the game (over MCP).
 
+![Architecture diagram](architecture.png)
+
+(The same diagram as a PNG, for viewers that do not render Mermaid. The Mermaid source follows.)
+
 ```mermaid
 flowchart LR
     subgraph COORD["Coordinator process  (python -m mas.coordinator)"]
