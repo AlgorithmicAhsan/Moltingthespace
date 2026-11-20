@@ -48,23 +48,23 @@ Mark items `[x]` when done; put your initial after the item if you pick up somet
 - [x] **Both:** Test killing and restarting each process mid-task (coordinator + mining worker killed live; resumed with the same key)
 
 ## Thu 11-19 — Assessed runs
-- [ ] Register the two scored pilots `AI26-Gxx-A` / `AI26-Gxx-B` (nebula) — **only once the loop works** (needs two dashboard codes; run `examples\pilot_setup.py register` yourselves)
-- [ ] Record each assessed session's start/stop (8 h cap total) — `python -m scripts.runtime start|stop`
-- [ ] Watch the profile stats against the targets: earned ≥ 2000, ore ≥ 30, ≥ 1 trade, ≥ 2 systems, spent ≤ 1500, distance ≤ 1500 AU
+- [x] Scored pilots registered: `TeamSpirit-P1-A` / `TeamSpirit-P2-A` (nebula; names approved by the team instead of AI26-Gxx-A/B)
+- [x] Assessed session recorded: 2026-11-20 10:06:28 -> 11:02:48 UTC = **56.3 / 480 min** (`scripts.runtime`)
+- [x] Profiles checked: earned ~8.0K, ore 208, trades 2, systems 2, spent 0, distance 12 -> **25/25** (docs/REPORT.md section 4)
 - [x] **A:** Single-agent baseline: build it — `mas/baseline.py` (+ `scripts/run_summary.py` for the comparison)
-- [ ] **A:** Run the baseline for comparison (on a scored pilot's time budget or a practice pilot — decide)
+- [ ] **A:** Baseline run on practice pilot `jeyron1` (same ~55 min window) - running; fill REPORT section 5
 - [x] **A:** Dev baseline run on Sobi-Practice-1 (55 ore, 0 cr earned in the same time; see docs/REPORT.md)
-- [ ] **B:** Fix whatever breaks live
+- [x] Live fix during the assessed run: pilot starvation (observe used up the turn) - commit `93c434c`; coordinator restart = live recovery drill
 - [x] **B:** Live fixes so far: HTTP 429 → one pooled MCP session per pilot; `25/25 [DONE]` progress parsing; server errors on `get_system`/`mine`; stale state after a confirmed turn-in; A2A "still WORKING" replies
 - [ ] **Both:** Decide whether the LLM may choose `stop` when only depleted missions are left (it did once in dev) — remove the option in `mas/llm_planner.py` if not
-- [ ] Before the first assessed run: commit the work (nothing committed yet) and start from fresh `logs\coordinator.sqlite3` / `logs\budget.sqlite3`
+- [x] Assessed run started from empty ledgers (dev DBs moved to `logs/dev_backup_2026-11-20/`); requirements pinned (`bcca5ec`)
 
 ## Fri 11-20 — Submission
 - [x] README with exact Windows commands and safe key setup
-- [x] Architecture diagram: agents, A2A tasks, MCP calls, memory — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [ ] Report: strategy, real outcomes, baseline comparison — draft in [docs/REPORT.md](docs/REPORT.md); fill in assessed numbers
+- [x] Architecture diagram: agents, A2A tasks, MCP calls, memory - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) + PNG `docs/architecture.png`
+- [ ] Report [docs/REPORT.md](docs/REPORT.md): assessed numbers, LLM usage, live failures done - baseline comparison (section 5) after the baseline run
 - [x] Cleaned event logs + LLM usage summary (check that no secrets appear) — `python -m scripts.clean_logs --since <assessed start>` (`--since` is required: early dev/test events are in `logs\events.jsonl`)
 - [x] Step-by-step run guide — [USAGE.md](USAGE.md)
-- [ ] Public profile URLs of both pilots + any exchange-sale evidence
+- [x] Public profile URLs + sale evidence in REPORT section 4
 - [ ] Each member rehearses explaining the **other** member's modules
 - [x] Build the submission ZIP — `python -m scripts.build_zip --group Gxx` (secret-scanned); rebuild after the assessed runs
