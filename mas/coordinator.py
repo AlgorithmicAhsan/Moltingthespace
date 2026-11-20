@@ -24,7 +24,7 @@ import inspect
 import sys
 
 from mas.a2a_transport import WorkerClient, WorkerStillRunning, WorkerUnavailable
-from mas.contracts import TaskRequest, TaskResult, TaskStatus, WORKER_FOR_KIND
+from mas.contracts import TaskKind, TaskRequest, TaskResult, TaskStatus, WORKER_FOR_KIND
 from mas.env import load_env, pilots_from_env
 from mas.llm_planner import LLMPlanner
 from mas.planner import RulePlanner, observe_task
@@ -175,20 +175,27 @@ class Coordinator:
         active = list(self.pilots)
         while active and self.dispatched < self.max_tasks:
             for pilot in list(active):
-                task = await self.next_task(pilot)
-                if task is None:
-                    active.remove(pilot)
-                    continue
-                result = await self.dispatch(task)
-                self.dispatched += 1
-                ok = result is not None and result.status in (TaskStatus.COMPLETED, TaskStatus.PARTIAL,
-                                                              TaskStatus.DUPLICATE)
-                failures[pilot] = 0 if ok else failures[pilot] + 1
-                if failures[pilot] >= MAX_CONSECUTIVE_FAILURES:
-                    record('coordinator.pilot_paused', agent=AGENT,
-                           data={'pilot': pilot, 'consecutive_failures': failures[pilot]})
-                    print(f'[{pilot}] paused after {failures[pilot]} consecutive failures')
-                    active.remove(pilot)
+                # A refresh (observe) does not use up the pilot's turn: right after it, plan and send the
+                # real task. Otherwise, while the other pilot runs a long task (mining ~7 min > stale_after),
+                # this pilot's state is stale again every turn and it only ever observes (seen live).
+                for _ in range(2):
+                    task = await self.next_task(pilot)
+                    if task is None:
+                        active.remove(pilot)
+                        break
+                    result = await self.dispatch(task)
+                    self.dispatched += 1
+                    ok = result is not None and result.status in (TaskStatus.COMPLETED, TaskStatus.PARTIAL,
+                                                                  TaskStatus.DUPLICATE)
+                    failures[pilot] = 0 if ok else failures[pilot] + 1
+                    if failures[pilot] >= MAX_CONSECUTIVE_FAILURES:
+                        record('coordinator.pilot_paused', agent=AGENT,
+                               data={'pilot': pilot, 'consecutive_failures': failures[pilot]})
+                        print(f'[{pilot}] paused after {failures[pilot]} consecutive failures')
+                        active.remove(pilot)
+                        break
+                    if task.kind != TaskKind.OBSERVE or not ok or self.dispatched >= self.max_tasks:
+                        break
                 if self.dispatched >= self.max_tasks:
                     break
         record('coordinator.stop', agent=AGENT, data={'dispatched': self.dispatched, 'still_active': active})
